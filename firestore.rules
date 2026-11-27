@@ -1,0 +1,278 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Strictly verified email check to prevent unverified email spoofing attacks
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'lawlie147@gmail.com';
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 0 && data.email.size() <= 200 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.role in ['user', 'admin'] &&
+        data.banned is bool &&
+        data.verified is bool &&
+        (!('customTitle' in data) || (data.customTitle is string && data.customTitle.size() <= 50)) &&
+        data.animeCount is int && data.animeCount >= 0 && data.animeCount <= 50000 &&
+        data.episodes is int && data.episodes >= 0 && data.episodes <= 500000 &&
+        data.reviews is int && data.reviews >= 0 && data.reviews <= 50000 &&
+        data.level is int && data.level >= 1 && data.level <= 1000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWatchlistEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.animeId is int && data.animeId >= 1 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 500)) &&
+        data.status in ['WATCHING', 'COMPLETED', 'PLAN_TO_WATCH', 'ON_HOLD', 'DROPPED'] &&
+        data.episodesWatched is int && data.episodesWatched >= 0 && data.episodesWatched <= 5000 &&
+        data.totalEpisodes is int && data.totalEpisodes >= 0 && data.totalEpisodes <= 5000 &&
+        data.score is int && data.score >= 0 && data.score <= 10 &&
+        (!('genres' in data) || (data.genres is list && data.genres.size() <= 10 && (data.genres.size() == 0 || data.genres[0] is string))) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.level is int && data.level >= 1 && data.level <= 1000 &&
+        data.rankLabel is string && data.rankLabel.size() >= 1 && data.rankLabel.size() <= 40 &&
+        data.animeCount is int && data.animeCount >= 0 && data.animeCount <= 50000 &&
+        data.episodes is int && data.episodes >= 0 && data.episodes <= 500000 &&
+        data.reviews is int && data.reviews >= 0 && data.reviews <= 50000 &&
+        data.verified is bool &&
+        (!('customTitle' in data) || (data.customTitle is string && data.customTitle.size() <= 50)) &&
+        data.publicVisible is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReview(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500)) &&
+        data.authorLevel is int && data.authorLevel >= 1 && data.authorLevel <= 1000 &&
+        data.authorRankLabel is string && data.authorRankLabel.size() >= 1 && data.authorRankLabel.size() <= 40 &&
+        data.authorVerified is bool &&
+        data.animeId is int && data.animeId >= 1 &&
+        data.animeTitle is string && data.animeTitle.size() >= 1 && data.animeTitle.size() <= 200 &&
+        (!('animeCoverUrl' in data) || (data.animeCoverUrl is string && data.animeCoverUrl.size() <= 500)) &&
+        data.rating is int && data.rating >= 1 && data.rating <= 10 &&
+        data.body is string && data.body.size() >= 5 && data.body.size() <= 2000 &&
+        data.publicVisible is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNotice(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+        data.authorEmail is string && data.authorEmail.size() >= 1 && data.authorEmail.size() <= 200 &&
+        data.active is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCatalogPick(data) {
+      return data.animeId is int && data.animeId >= 1 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 500)) &&
+        data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 80 &&
+        data.officialUrl is string && data.officialUrl.size() >= 1 && data.officialUrl.size() <= 500 &&
+        data.badgeNote is string && data.badgeNote.size() >= 1 && data.badgeNote.size() <= 80 &&
+        data.active is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- 1. Private User Profiles (PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().keys().hasAll(['uid', 'displayName', 'email', 'role', 'banned', 'verified', 'animeCount', 'episodes', 'reviews', 'level', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'role', 'banned', 'verified', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming()) &&
+        (isAdmin() || (incoming().role == 'user' && incoming().banned == false && incoming().verified == false));
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'banned', 'verified', 'customTitle', 'displayName', 'photoUrl', 'animeCount', 'episodes', 'reviews', 'level', 'updatedAt'])) ||
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().banned == existing().banned &&
+            incoming().verified == existing().verified &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // --- 2. User Watchlist Subcollection ---
+      match /watchlist/{animeId} {
+        allow get: if isValidId(animeId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isSignedIn() &&
+          isOwner(userId) &&
+          isValidId(animeId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'animeId', 'title', 'status', 'episodesWatched', 'totalEpisodes', 'score', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'animeId', 'title', 'coverUrl', 'status', 'episodesWatched', 'totalEpisodes', 'score', 'genres', 'createdAt', 'updatedAt']) &&
+          isValidWatchlistEntry(incoming());
+
+        allow update: if isSignedIn() &&
+          isOwner(userId) &&
+          isValidId(animeId) &&
+          isValidWatchlistEntry(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().animeId == existing().animeId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'coverUrl', 'status', 'episodesWatched', 'totalEpisodes', 'score', 'genres', 'updatedAt']);
+
+        allow delete: if isValidId(animeId) && isOwner(userId);
+      }
+    }
+
+    // --- 3. Public Non-PII Leaderboard ---
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && existing().publicVisible == true;
+      allow list: if isSignedIn() && existing().publicVisible == true;
+
+      allow create: if isSignedIn() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().publicVisible == true &&
+        incoming().keys().hasAll(['uid', 'displayName', 'level', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'publicVisible', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'photoUrl', 'level', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'customTitle', 'publicVisible', 'updatedAt']) &&
+        isValidLeaderboardEntry(incoming()) &&
+        (isAdmin() || incoming().verified == false);
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'level', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'customTitle', 'publicVisible', 'updatedAt'])) ||
+          (isOwner(userId) &&
+            incoming().verified == existing().verified &&
+            incoming().publicVisible == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'level', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'customTitle', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // --- 4. Community Anime Reviews ---
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && isSignedIn() && existing().publicVisible == true;
+      allow list: if isSignedIn() && existing().publicVisible == true;
+
+      allow create: if isSignedIn() &&
+        isValidId(reviewId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().publicVisible == true &&
+        incoming().keys().hasAll(['uid', 'authorName', 'authorLevel', 'authorRankLabel', 'authorVerified', 'animeId', 'animeTitle', 'rating', 'body', 'publicVisible', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'authorName', 'authorPhotoUrl', 'authorLevel', 'authorRankLabel', 'authorVerified', 'animeId', 'animeTitle', 'animeCoverUrl', 'rating', 'body', 'publicVisible', 'createdAt', 'updatedAt']) &&
+        isValidReview(incoming()) &&
+        (isAdmin() || incoming().authorVerified == false);
+
+      allow update: if isSignedIn() &&
+        isValidId(reviewId) &&
+        isValidReview(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().animeId == existing().animeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (existing().uid == request.auth.uid &&
+            incoming().authorVerified == existing().authorVerified &&
+            incoming().publicVisible == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'body', 'authorLevel', 'authorRankLabel', 'authorName', 'authorPhotoUrl', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(reviewId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // --- 5. Admin Notices ---
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && isSignedIn() && (existing().active == true || isAdmin());
+      allow list: if isSignedIn() && (existing().active == true || isAdmin());
+
+      allow create: if isAdmin() &&
+        isValidId(noticeId) &&
+        incoming().keys().hasAll(['title', 'message', 'authorEmail', 'active', 'createdAt']) &&
+        incoming().keys().hasOnly(['title', 'message', 'authorEmail', 'active', 'createdAt']) &&
+        isValidNotice(incoming());
+
+      allow update: if isAdmin() &&
+        isValidId(noticeId) &&
+        isValidNotice(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'active']);
+
+      allow delete: if isValidId(noticeId) && isAdmin();
+    }
+
+    // --- 6. Admin-Curated Legal Catalog Picks ---
+    match /catalog/{itemId} {
+      allow get: if isValidId(itemId) && isSignedIn() && (existing().active == true || isAdmin());
+      allow list: if isSignedIn() && (existing().active == true || isAdmin());
+
+      allow create: if isAdmin() &&
+        isValidId(itemId) &&
+        incoming().keys().hasAll(['animeId', 'title', 'channelName', 'officialUrl', 'badgeNote', 'active', 'createdAt']) &&
+        incoming().keys().hasOnly(['animeId', 'title', 'coverUrl', 'channelName', 'officialUrl', 'badgeNote', 'active', 'createdAt']) &&
+        isValidCatalogPick(incoming());
+
+      allow update: if isAdmin() &&
+        isValidId(itemId) &&
+        isValidCatalogPick(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'coverUrl', 'channelName', 'officialUrl', 'badgeNote', 'active']);
+
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with PII isolation, role, and rank progression counters.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "Display name shown in UI." },
+        "email": { "type": "string", "description": "User email address (PII, owner or admin only)." },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL." },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "User RBAC role." },
+        "banned": { "type": "boolean", "description": "Whether account is suspended by admin." },
+        "verified": { "type": "boolean", "description": "Admin-granted verified otaku badge." },
+        "customTitle": { "type": "string", "description": "Optional custom otaku title unlocked at Mythic tier." },
+        "animeCount": { "type": "integer", "description": "Total anime tracked in watchlist." },
+        "episodes": { "type": "integer", "description": "Total episodes watched." },
+        "reviews": { "type": "integer", "description": "Total community reviews authored." },
+        "level": { "type": "integer", "description": "Computed rank level from 1 to 1000." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "displayName", "email", "role", "banned", "verified", "animeCount", "episodes", "reviews", "level", "createdAt", "updatedAt"]
+    },
+    "WatchlistEntry": {
+      "title": "WatchlistEntry",
+      "description": "User-scoped anime watchlist entry tracking episodes, status, and score.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "animeId": { "type": "integer", "description": "AniList anime ID." },
+        "title": { "type": "string", "description": "Anime title." },
+        "coverUrl": { "type": "string", "description": "Optional cover artwork URL." },
+        "status": { "type": "string", "enum": ["WATCHING", "COMPLETED", "PLAN_TO_WATCH", "ON_HOLD", "DROPPED"] },
+        "episodesWatched": { "type": "integer" },
+        "totalEpisodes": { "type": "integer" },
+        "score": { "type": "integer", "description": "User rating 0 to 10." },
+        "genres": { "type": "array", "description": "Bounded up to 10 genre tags." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "animeId", "title", "status", "episodesWatched", "totalEpisodes", "score", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Non-PII public ranking card for community leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "level": { "type": "integer" },
+        "rankLabel": { "type": "string" },
+        "animeCount": { "type": "integer" },
+        "episodes": { "type": "integer" },
+        "reviews": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "customTitle": { "type": "string" },
+        "publicVisible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "level", "rankLabel", "animeCount", "episodes", "reviews", "verified", "publicVisible", "updatedAt"]
+    },
+    "AnimeReview": {
+      "title": "AnimeReview",
+      "description": "Community review for an anime.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "authorLevel": { "type": "integer" },
+        "authorRankLabel": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "animeId": { "type": "integer" },
+        "animeTitle": { "type": "string" },
+        "animeCoverUrl": { "type": "string" },
+        "rating": { "type": "integer" },
+        "body": { "type": "string" },
+        "publicVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "authorName", "authorLevel", "authorRankLabel", "authorVerified", "animeId", "animeTitle", "rating", "body", "publicVisible", "createdAt", "updatedAt"]
+    },
+    "AdminNotice": {
+      "title": "AdminNotice",
+      "description": "Global announcement posted by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "authorEmail": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "authorEmail", "active", "createdAt"]
+    },
+    "CatalogPick": {
+      "title": "CatalogPick",
+      "description": "Admin-curated official legal anime link (Muse Asia, Ani-One, or official trailer).",
+      "type": "object",
+      "properties": {
+        "animeId": { "type": "integer" },
+        "title": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "channelName": { "type": "string" },
+        "officialUrl": { "type": "string" },
+        "badgeNote": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["animeId", "title", "channelName", "officialUrl", "badgeNote", "active", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles with PII isolation."
+    },
+    "/users/{userId}/watchlist/{animeId}": {
+      "schema": { "$ref": "#/entities/WatchlistEntry" },
+      "description": "Per-user anime watchlist entries."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII rank leaderboard entries."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/AnimeReview" },
+      "description": "Community anime reviews."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/AdminNotice" },
+      "description": "Admin-published community notices."
+    },
+    "/catalog/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogPick" },
+      "description": "Admin-curated legal anime watch picks."
+    }
+  }
+}

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">AniTrack</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="cd_auth_hero">AniTrack community rank emblem showcase</string>
+</resources>
