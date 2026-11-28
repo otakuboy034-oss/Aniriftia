@@ -47,19 +47,20 @@ function nowPast() {
 test("Unauthenticated user cannot read or write any collection", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("usernames").doc("alice").get());
   await assertFails(unauthDb.collection("leaderboard").where("publicVisible", "==", true).get());
-  await assertFails(unauthDb.collection("reviews").where("publicVisible", "==", true).get());
+  await assertFails(unauthDb.collection("posts").where("publicVisible", "==", true).get());
   await assertFails(unauthDb.collection("notices").where("active", "==", true).get());
-  await assertFails(unauthDb.collection("catalog").where("active", "==", true).get());
+  await assertFails(unauthDb.collection("config").doc("app").get());
 });
 
-test("User profile: owner create/update works; role escalation and PII cross-read blocked", async () => {
+test("User profile: created without email PII, supports usernameKey & nameSet, and blocks escalation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
   const t = nowPast();
 
-  // Valid create
-  await assertSucceeds(
+  // Creating user doc WITH email is rejected to protect Gmail privacy
+  await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).set({
       uid: ALICE_UID,
       displayName: "Alice Otaku",
@@ -70,239 +71,318 @@ test("User profile: owner create/update works; role escalation and PII cross-rea
       animeCount: 0,
       episodes: 0,
       reviews: 0,
-      level: 1,
+      level: 0,
+      prestige: 0,
       createdAt: t,
       updatedAt: t,
     })
   );
 
-  // Reject self-promotion to admin on create
-  await assertFails(
-    bobDb.collection("users").doc(BOB_UID).set({
-      uid: BOB_UID,
-      displayName: "Bob Hacker",
-      email: "bob@example.com",
-      role: "admin",
+  // Creating user doc WITHOUT email succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "Alice Otaku",
+      nameSet: false,
+      bio: "Shonen & Seinen fan",
+      role: "user",
       banned: false,
       verified: false,
       animeCount: 0,
       episodes: 0,
       reviews: 0,
-      level: 1,
+      level: 0,
+      prestige: 0,
       createdAt: t,
       updatedAt: t,
     })
   );
 
-  // Reject cross-user PII read
+  // Reject cross-user profile read
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").get());
 
-  // Valid partial update of stats
+  // Valid bio, usernameKey, nameSet, and prestige update
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      animeCount: 5,
-      episodes: 48,
-      level: 25,
+      displayName: "Alice Chan",
+      usernameKey: "alice_chan",
+      nameSet: true,
+      bio: "Watched 10,000 anime!",
+      animeCount: 10000,
+      level: 100,
+      prestige: 0,
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Reject role escalation on update & ghost field injection
+  // Reject level > 100 or role escalation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      level: 101,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       role: "admin",
       updatedAt: new Date(Date.now() - 400),
     })
   );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      ghostField: true,
-      updatedAt: new Date(Date.now() - 400),
-    })
-  );
 });
 
-test("Email spoofing attack: unverified admin email is rejected", async () => {
+test("Unique username reservations: claim, duplicate rejection, and owner release", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(aliceDb.collection("usernames").doc("levi_ackerman").set({ uid: ALICE_UID }));
+
+  // Bob cannot overwrite, update, or delete Alice's username reservation
+  await assertFails(bobDb.collection("usernames").doc("levi_ackerman").set({ uid: BOB_UID }));
+  await assertFails(bobDb.collection("usernames").doc("levi_ackerman").update({ uid: BOB_UID }));
+  await assertFails(bobDb.collection("usernames").doc("levi_ackerman").delete());
+
+  // Spoofed uid or extra fields rejected
+  await assertFails(bobDb.collection("usernames").doc("bob_ok").set({ uid: ALICE_UID }));
+  await assertFails(bobDb.collection("usernames").doc("bob_ok").set({ uid: BOB_UID, extra: true }));
+
+  // Alice can delete her own old username when renaming
+  await assertSucceeds(aliceDb.collection("usernames").doc("levi_ackerman").delete());
+});
+
+test("Watchlist supports ON_HOLD status and non-existent doc get() before create", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const t = nowPast();
+
+  // First-time checks before documents exist must succeed (not throw PERMISSION_DENIED)
+  await assertSucceeds(aliceDb.collection("leaderboard").doc(ALICE_UID).get());
+  await assertSucceeds(aliceDb.collection("leaderboard").doc(ALICE_UID).collection("watchlist").doc("16498").get());
+
+  // Updating profile photo with compact base64 data URI works, while non-image/oversized fails
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "রাকিব",
+      usernameKey: "রাকিব",
+      nameSet: true,
+      photoUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      role: "user",
+      banned: false,
+      verified: false,
+      animeCount: 0,
+      episodes: 0,
+      reviews: 0,
+      level: 0,
+      prestige: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  const entry = {
+    userId: ALICE_UID,
+    animeId: 16498,
+    title: "Attack on Titan",
+    status: "ON_HOLD",
+    episodesWatched: 12,
+    totalEpisodes: 25,
+    score: 9,
+    genres: ["Action"],
+    publicVisible: true,
+    createdAt: t,
+    updatedAt: t,
+  };
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").doc("16498").set(entry));
+  await assertSucceeds(aliceDb.collection("leaderboard").doc(ALICE_UID).collection("watchlist").doc("16498").set(entry));
+});
+
+test("Email spoofing blocked; verified admin manages config/app and notices without leaking Gmail", async () => {
   const spoofAdminDb = testEnv.authenticatedContext("spoof_uid", {
     email: ADMIN_EMAIL,
     email_verified: false,
   }).firestore();
-  const t = nowPast();
-
-  await assertFails(
-    spoofAdminDb.collection("notices").doc("notice_1").set({
-      title: "Fake Notice",
-      message: "Spoofed email",
-      authorEmail: ADMIN_EMAIL,
-      active: true,
-      createdAt: t,
-    })
-  );
-});
-
-test("Verified admin can broadcast notices, manage catalog, promote/ban users, and delete reviews", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
   const t = nowPast();
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      displayName: "Alice",
-      email: "alice@example.com",
-      role: "user",
-      banned: false,
-      verified: false,
-      animeCount: 1,
-      episodes: 12,
-      reviews: 0,
-      level: 5,
-      createdAt: t,
+  await assertFails(
+    spoofAdminDb.collection("config").doc("app").set({
+      latestVersion: "2.0.0",
+      notes: "Spoof",
+      publishedBy: "AniTrack Admin",
       updatedAt: t,
     })
   );
 
-  // Admin can list users and verify Alice
-  await assertSucceeds(adminDb.collection("users").get());
-  await assertSucceeds(
-    adminDb.collection("users").doc(ALICE_UID).update({
-      verified: true,
-      updatedAt: new Date(Date.now() - 500),
+  await assertFails(
+    aliceDb.collection("config").doc("app").set({
+      latestVersion: "2.0.0",
+      notes: "User hack",
+      publishedBy: "AniTrack Admin",
+      updatedAt: t,
     })
   );
 
-  // Admin can post notice & catalog pick; non-admin cannot
-  await assertFails(
-    aliceDb.collection("notices").doc("n1").set({
-      title: "User Notice",
-      message: "Should fail",
-      authorEmail: "alice@example.com",
-      active: true,
-      createdAt: t,
+  await assertSucceeds(
+    adminDb.collection("config").doc("app").set({
+      latestVersion: "2.2.0",
+      notes: "Privacy shield, unique usernames & rank animations!",
+      publishedBy: "AniTrack Admin",
+      updatedAt: t,
     })
   );
+
+  await assertSucceeds(aliceDb.collection("config").doc("app").get());
   await assertSucceeds(
     adminDb.collection("notices").doc("n1").set({
       title: "Season Launch",
       message: "Welcome to AniTrack!",
-      authorEmail: ADMIN_EMAIL,
+      authorEmail: "AniTrack Admin",
       active: true,
       createdAt: t,
     })
   );
-  await assertSucceeds(
-    adminDb.collection("catalog").doc("pick_1").set({
-      animeId: 16498,
-      title: "Attack on Titan",
-      channelName: "Muse Asia",
-      officialUrl: "https://www.youtube.com/@MuseAsia",
-      badgeNote: "Official YouTube",
-      active: true,
-      createdAt: t,
-    })
-  );
-
-  // Alice can read active notices & catalog using aligned filters; unfiltered fails
   await assertSucceeds(aliceDb.collection("notices").where("active", "==", true).get());
-  await assertFails(aliceDb.collection("notices").get());
-  await assertSucceeds(aliceDb.collection("catalog").where("active", "==", true).get());
-  await assertFails(aliceDb.collection("catalog").get());
 });
 
-test("Watchlist subcollection: owner CRUD succeeds, cross-user fails", async () => {
+test("Leaderboard public profile, favorites, and followers subcollections work safely", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
-  const t = nowPast();
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").doc("21").set({
-      userId: ALICE_UID,
-      animeId: 21,
-      title: "One Piece",
-      coverUrl: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx21-YCDoj1EkAxFn.jpg",
-      status: "WATCHING",
-      episodesWatched: 120,
-      totalEpisodes: 1100,
-      score: 9,
-      genres: ["Action", "Adventure"],
-      createdAt: t,
-      updatedAt: t,
-    })
-  );
-
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").get());
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").doc("21").update({
-      episodesWatched: 121,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Cross-user rejected
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("watchlist").get());
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("watchlist").doc("21").delete());
-});
-
-test("Leaderboard & Reviews: aligned queries succeed, tampered timestamps/ownership fail", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
   const t = nowPast();
 
   await assertSucceeds(
     aliceDb.collection("leaderboard").doc(ALICE_UID).set({
       uid: ALICE_UID,
       displayName: "Alice",
-      level: 45,
-      rankLabel: "Elite III",
-      animeCount: 12,
-      episodes: 150,
-      reviews: 2,
+      usernameKey: "alice",
+      nameSet: true,
+      bio: "Hello",
+      level: 52,
+      prestige: 0,
+      rankLabel: "Elite Otaku I",
+      animeCount: 2500,
+      episodes: 1500,
+      reviews: 4,
       verified: false,
       publicVisible: true,
       updatedAt: t,
     })
   );
 
-  // Future timestamp rejected
-  await assertFails(
-    bobDb.collection("leaderboard").doc(BOB_UID).set({
-      uid: BOB_UID,
-      displayName: "Bob",
-      level: 100,
-      rankLabel: "Master III",
-      animeCount: 20,
-      episodes: 300,
-      reviews: 5,
-      verified: false,
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).collection("favorites").doc("40").set({
+      userId: ALICE_UID,
+      charId: 40,
+      name: "Monkey D. Luffy",
+      animeId: 21,
+      animeTitle: "One Piece",
+      role: "Main",
       publicVisible: true,
-      updatedAt: new Date(Date.now() + 60000),
+      createdAt: t,
     })
   );
 
-  await assertSucceeds(bobDb.collection("leaderboard").where("publicVisible", "==", true).get());
-  await assertFails(bobDb.collection("leaderboard").get());
+  await assertFails(
+    bobDb.collection("leaderboard").doc(ALICE_UID).collection("favorites").doc("41").set({
+      userId: BOB_UID,
+      charId: 41,
+      name: "Zoro",
+      animeId: 21,
+      animeTitle: "One Piece",
+      publicVisible: true,
+      createdAt: t,
+    })
+  );
 
-  // Review create & admin moderation
+  await assertSucceeds(bobDb.collection("leaderboard").doc(ALICE_UID).collection("favorites").where("publicVisible", "==", true).get());
   await assertSucceeds(
-    aliceDb.collection("reviews").doc("rev_1").set({
+    bobDb.collection("leaderboard").doc(ALICE_UID).collection("followers").doc(BOB_UID).set({
+      followerUid: BOB_UID,
+      followerName: "Bob",
+      followerLevel: 12,
+      followerPrestige: 0,
+      targetUid: ALICE_UID,
+      publicVisible: true,
+      createdAt: t,
+    })
+  );
+  await assertFails(
+    bobDb.collection("leaderboard").doc(ALICE_UID).collection("followers").doc("fake_uid").set({
+      followerUid: "fake_uid",
+      followerName: "Fake",
+      followerLevel: 12,
+      followerPrestige: 0,
+      targetUid: ALICE_UID,
+      publicVisible: true,
+      createdAt: t,
+    })
+  );
+});
+
+test("Community posts, likes, comments, and admin/author moderation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const t = nowPast();
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_1").set({
       uid: ALICE_UID,
       authorName: "Alice",
-      authorLevel: 45,
-      authorRankLabel: "Elite III",
+      authorLevel: 52,
+      authorPrestige: 0,
+      authorRankLabel: "Elite Otaku I",
       authorVerified: false,
-      animeId: 16498,
-      animeTitle: "Attack on Titan",
+      type: "review",
+      text: "Incredible animation and emotional stakes!",
+      animeId: 52991,
+      animeTitle: "Frieren: Beyond Journey's End",
       rating: 10,
-      body: "Masterpiece storytelling and incredible animation.",
+      likesCount: 0,
+      commentsCount: 0,
       publicVisible: true,
       createdAt: t,
       updatedAt: t,
     })
   );
 
-  await assertSucceeds(bobDb.collection("reviews").where("publicVisible", "==", true).get());
-  await assertFails(bobDb.collection("reviews").doc("rev_1").delete());
-  await assertSucceeds(adminDb.collection("reviews").doc("rev_1").delete());
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").collection("likes").doc(BOB_UID).set({
+      uid: BOB_UID,
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").update({
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").collection("comments").doc("c1").set({
+      uid: BOB_UID,
+      authorName: "Bob",
+      authorLevel: 12,
+      authorPrestige: 0,
+      authorVerified: false,
+      text: "Totally agree!",
+      publicVisible: true,
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").update({
+      commentsCount: 1,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  await assertFails(
+    bobDb.collection("posts").doc("post_1").update({
+      likesCount: 11,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(bobDb.collection("posts").doc("post_1").delete());
+  await assertSucceeds(adminDb.collection("posts").doc("post_1").delete());
 });

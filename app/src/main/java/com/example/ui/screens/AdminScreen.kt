@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,18 +36,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AdminNotice
-import com.example.data.model.AnimeReview
+import com.example.data.model.AppConfig
 import com.example.data.model.CatalogPick
+import com.example.data.model.CommunityPost
 import com.example.data.model.UserProfile
-import com.example.domain.RankSystem
 import com.example.ui.components.RankBadge
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.MythicGold
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonMagenta
 import com.example.ui.viewmodel.UiState
 
 @Composable
@@ -54,7 +56,9 @@ fun AdminScreen(
     adminUsersState: UiState<List<UserProfile>>,
     noticesState: UiState<List<AdminNotice>>,
     catalogPicksState: UiState<List<CatalogPick>>,
-    reviewsState: UiState<List<AnimeReview>>,
+    postsState: UiState<List<CommunityPost>>,
+    appConfig: AppConfig?,
+    onPublishAppVersion: (String, String) -> Unit,
     onPublishNotice: (String, String) -> Unit,
     onDeleteNotice: (String) -> Unit,
     onPublishCatalogPick: (Int, String, String?, String, String, String) -> Unit,
@@ -62,6 +66,9 @@ fun AdminScreen(
     onUpdateUserStatus: (String, Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var versionTag by remember(appConfig?.latestVersion) { mutableStateOf(appConfig?.latestVersion ?: "2.0.0") }
+    var versionNotes by remember(appConfig?.notes) { mutableStateOf(appConfig?.notes ?: "") }
+
     var noticeTitle by remember { mutableStateOf("") }
     var noticeMessage by remember { mutableStateOf("") }
 
@@ -72,7 +79,7 @@ fun AdminScreen(
     var pickBadge by remember { mutableStateOf("Official YouTube") }
 
     val userCount = (adminUsersState as? UiState.Success)?.data?.size ?: 0
-    val reviewCount = (reviewsState as? UiState.Success)?.data?.size ?: 0
+    val postCount = (postsState as? UiState.Success)?.data?.size ?: 0
     val noticeCount = (noticesState as? UiState.Success)?.data?.size ?: 0
     val pickCount = (catalogPicksState as? UiState.Success)?.data?.size ?: 0
 
@@ -84,29 +91,25 @@ fun AdminScreen(
         // Header & Site Stats
         item {
             Surface(
-                color = NeonMagenta.copy(alpha = 0.12f),
+                color = AccentPink.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, NeonMagenta.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                    .border(1.dp, AccentPink.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = NeonMagenta
-                        )
+                        Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = AccentPink)
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "ADMIN CONSOLE",
                             style = MaterialTheme.typography.titleMedium,
-                            color = NeonMagenta,
+                            color = AccentPink,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
                     Text(
-                        text = "Authorized: ${RankSystem.ADMIN_EMAIL}",
+                        text = "Verified Administrator Session",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -116,9 +119,53 @@ fun AdminScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AdminStatBox("USERS", userCount.toString(), Modifier.weight(1f))
-                        AdminStatBox("REVIEWS", reviewCount.toString(), Modifier.weight(1f))
+                        AdminStatBox("POSTS", postCount.toString(), Modifier.weight(1f))
                         AdminStatBox("NOTICES", noticeCount.toString(), Modifier.weight(1f))
                         AdminStatBox("PICKS", pickCount.toString(), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Publish App Version (/config/app)
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.NewReleases, contentDescription = null, tint = AccentViolet)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Publish App Version", style = MaterialTheme.typography.titleMedium)
+                    }
+                    OutlinedTextField(
+                        value = versionTag,
+                        onValueChange = { if (it.length <= 40) versionTag = it },
+                        label = { Text("Version (e.g. 2.1.0)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = versionNotes,
+                        onValueChange = { if (it.length <= 500) versionNotes = it },
+                        label = { Text("Release Notes") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onPublishAppVersion(versionTag, versionNotes) },
+                        enabled = versionTag.isNotBlank() && versionNotes.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color(0xFF0E091E)),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text("Publish Version Banner", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -131,14 +178,14 @@ fun AdminScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = NeonCyan)
+                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = AccentPink)
                         Spacer(Modifier.width(8.dp))
                         Text("Broadcast Community Notice", style = MaterialTheme.typography.titleMedium)
                     }
@@ -178,7 +225,6 @@ fun AdminScreen(
             }
         }
 
-        // Active Notices List
         if (noticesState is UiState.Success && noticesState.data.isNotEmpty()) {
             items(noticesState.data, key = { "notice_${it.id}" }) { notice ->
                 Surface(
@@ -209,7 +255,7 @@ fun AdminScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -231,14 +277,14 @@ fun AdminScreen(
                         OutlinedTextField(
                             value = pickAnimeId,
                             onValueChange = { pickAnimeId = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("AniList ID") },
+                            label = { Text("MAL / AniList ID") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = pickChannel,
                             onValueChange = { pickChannel = it },
-                            label = { Text("Channel (Muse Asia)") },
+                            label = { Text("Channel") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -270,7 +316,7 @@ fun AdminScreen(
                             pickTitle = ""
                         },
                         enabled = pickTitle.isNotBlank() && pickUrl.startsWith("https://"),
-                        colors = ButtonDefaults.buttonColors(containerColor = MythicGold),
+                        colors = ButtonDefaults.buttonColors(containerColor = MythicGold, contentColor = Color(0xFF2B1B00)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -332,9 +378,20 @@ fun AdminScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(user.displayName, style = MaterialTheme.typography.titleSmall)
-                                Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = buildString {
+                                        if (!user.usernameKey.isNullOrBlank()) {
+                                            append("@${user.usernameKey}")
+                                        } else {
+                                            append(user.uid.take(8))
+                                        }
+                                        append(" • Lv.${user.level} • ${user.animeCount} completed")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            RankBadge(level = user.level.toInt(), compact = true)
+                            RankBadge(level = user.level.toInt(), prestige = user.prestige.toInt(), compact = true)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -380,7 +437,7 @@ private fun AdminStatBox(label: String, value: String, modifier: Modifier = Modi
             modifier = Modifier.padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(value, style = MaterialTheme.typography.titleMedium, color = NeonCyan, fontWeight = FontWeight.Bold)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = AccentViolet, fontWeight = FontWeight.Bold)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

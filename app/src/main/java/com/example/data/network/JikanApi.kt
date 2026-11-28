@@ -1,0 +1,178 @@
+package com.example.data.network
+
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.http.GET
+import retrofit2.http.Path
+import retrofit2.http.Query
+import java.util.concurrent.TimeUnit
+
+@JsonClass(generateAdapter = true)
+data class JikanListResponse<T>(
+    val data: List<T> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanSingleResponse<T>(
+    val data: T? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanAnimeDto(
+    @Json(name = "mal_id") val malId: Int = 0,
+    val title: String? = null,
+    @Json(name = "title_english") val titleEnglish: String? = null,
+    val images: JikanImages? = null,
+    val trailer: JikanTrailer? = null,
+    val episodes: Int? = null,
+    val score: Double? = null,
+    val year: Int? = null,
+    val type: String? = null,
+    val status: String? = null,
+    val synopsis: String? = null,
+    val url: String? = null,
+    val genres: List<JikanNamedItem> = emptyList(),
+    val studios: List<JikanNamedItem> = emptyList()
+) {
+    fun toAniListMedia(): AniListMedia {
+        val studioNames = studios.mapNotNull { it.name }
+        val banner = trailer?.images?.maximumImageUrl
+            ?: images?.jpg?.largeImageUrl
+            ?: images?.jpg?.imageUrl
+        return AniListMedia(
+            id = malId,
+            title = AniListTitle(
+                romaji = title,
+                english = titleEnglish ?: title,
+                native = null
+            ),
+            coverImage = AniListCoverImage(
+                large = images?.jpg?.imageUrl ?: images?.webp?.imageUrl,
+                extraLarge = images?.jpg?.largeImageUrl ?: images?.webp?.largeImageUrl ?: images?.jpg?.imageUrl
+            ),
+            bannerImage = banner,
+            episodes = episodes,
+            averageScore = score?.let { (it * 10.0).toInt().coerceIn(0, 100) },
+            popularity = null,
+            status = status,
+            seasonYear = year,
+            format = type ?: "TV",
+            genres = genres.mapNotNull { it.name },
+            description = synopsis,
+            siteUrl = url ?: "https://myanimelist.net/anime/$malId",
+            trailer = trailer?.youtubeId?.let { AniListTrailer(id = it, site = "youtube") },
+            studiosList = studioNames
+        )
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class JikanImages(
+    val jpg: JikanImageUrls? = null,
+    val webp: JikanImageUrls? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanImageUrls(
+    @Json(name = "image_url") val imageUrl: String? = null,
+    @Json(name = "large_image_url") val largeImageUrl: String? = null,
+    @Json(name = "maximum_image_url") val maximumImageUrl: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanTrailer(
+    @Json(name = "youtube_id") val youtubeId: String? = null,
+    val images: JikanImageUrls? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanNamedItem(
+    @Json(name = "mal_id") val malId: Int = 0,
+    val name: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanCharacterWrapper(
+    val character: JikanCharacterInfo? = null,
+    val role: String? = null,
+    val favorites: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class JikanCharacterInfo(
+    @Json(name = "mal_id") val malId: Int = 0,
+    val name: String? = null,
+    val images: JikanImages? = null
+)
+
+data class AnimeCharacterItem(
+    val charId: Int,
+    val name: String,
+    val role: String,
+    val imageUrl: String?,
+    val favorites: Int
+)
+
+interface JikanApi {
+    @GET("top/anime")
+    suspend fun getTopAnime(
+        @Query("filter") filter: String? = null,
+        @Query("limit") limit: Int = 25,
+        @Query("sfw") sfw: Boolean = true
+    ): JikanListResponse<JikanAnimeDto>
+
+    @GET("seasons/now")
+    suspend fun getSeasonalNow(
+        @Query("limit") limit: Int = 20,
+        @Query("sfw") sfw: Boolean = true
+    ): JikanListResponse<JikanAnimeDto>
+
+    @GET("anime")
+    suspend fun searchAnime(
+        @Query("q") query: String? = null,
+        @Query("order_by") orderBy: String = "score",
+        @Query("sort") sort: String = "desc",
+        @Query("limit") limit: Int = 25,
+        @Query("sfw") sfw: Boolean = true
+    ): JikanListResponse<JikanAnimeDto>
+
+    @GET("anime/{id}")
+    suspend fun getAnimeById(
+        @Path("id") animeId: Int
+    ): JikanSingleResponse<JikanAnimeDto>
+
+    @GET("anime/{id}/characters")
+    suspend fun getAnimeCharacters(
+        @Path("id") animeId: Int
+    ): JikanListResponse<JikanCharacterWrapper>
+
+    companion object {
+        private const val BASE_URL = "https://api.jikan.moe/v4/"
+
+        fun create(): JikanApi {
+            val logging = HttpLoggingInterceptor().apply {
+                level = HttpLoggingInterceptor.Level.BASIC
+            }
+            val client = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .addInterceptor(logging)
+                .build()
+            val moshi = Moshi.Builder()
+                .addLast(KotlinJsonAdapterFactory())
+                .build()
+            return Retrofit.Builder()
+                .baseUrl(BASE_URL)
+                .client(client)
+                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .build()
+                .create(JikanApi::class.java)
+        }
+    }
+}

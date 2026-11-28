@@ -47,7 +47,8 @@ data class AniListMedia(
     val genres: List<String> = emptyList(),
     val description: String? = null,
     val siteUrl: String? = null,
-    val trailer: AniListTrailer? = null
+    val trailer: AniListTrailer? = null,
+    val studiosList: List<String> = emptyList()
 ) {
     val displayTitle: String
         get() = title?.english?.takeIf { it.isNotBlank() }

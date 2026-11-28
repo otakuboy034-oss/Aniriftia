@@ -57,11 +57,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
-import com.example.domain.RankSystem
 import com.example.ui.components.RankBadge
-import com.example.ui.theme.MidnightBg
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonMagenta
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.CosmicBg
+import com.example.ui.theme.CosmicSurface
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -94,7 +94,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(MidnightBg, Color(0xFF101733), MidnightBg)
+                    listOf(CosmicBg, CosmicSurface, CosmicBg)
                 )
             )
             .statusBarsPadding()
@@ -115,7 +115,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     .clip(RoundedCornerShape(24.dp))
                     .border(
                         1.dp,
-                        Brush.linearGradient(listOf(NeonCyan.copy(alpha = 0.5f), NeonMagenta.copy(alpha = 0.5f))),
+                        Brush.linearGradient(listOf(AccentViolet.copy(alpha = 0.55f), AccentPink.copy(alpha = 0.55f))),
                         RoundedCornerShape(24.dp)
                     )
             ) {
@@ -130,7 +130,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, MidnightBg.copy(alpha = 0.85f))
+                                listOf(Color.Transparent, CosmicBg.copy(alpha = 0.9f))
                             )
                         )
                 )
@@ -140,13 +140,13 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         .padding(18.dp)
                 ) {
                     Surface(
-                        color = NeonCyan.copy(alpha = 0.16f),
+                        color = AccentViolet.copy(alpha = 0.2f),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = "ANITRACK COMMUNITY",
+                            text = "GLOBAL ANIME SOCIAL",
                             style = MaterialTheme.typography.labelMedium,
-                            color = NeonCyan,
+                            color = AccentViolet,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -166,14 +166,14 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Track Anime. Climb Ranks. Join the Otaku Arena.",
+                    text = "Track Anime. Climb Ranks. Connect Worldwide.",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Sync your watchlist across devices, unlock Mobile Legends-inspired rank tiers from Warrior to Mythical Glory, and share community reviews.",
+                    text = "Track episodes, favorite characters, climb Lv 1–100 + Prestige ranks with custom emblems, and share reviews in the live feed.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -185,25 +185,25 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    RankBadge(level = 5, compact = true)
-                    RankBadge(level = 120, compact = true)
-                    RankBadge(level = 360, compact = true)
-                    RankBadge(level = 610, compact = true)
-                    RankBadge(level = 980, compact = true)
+                    RankBadge(level = 3, compact = true)
+                    RankBadge(level = 35, compact = true)
+                    RankBadge(level = 55, compact = true)
+                    RankBadge(level = 75, compact = true)
+                    RankBadge(level = 99, prestige = 1, compact = true)
                 }
 
                 Spacer(Modifier.height(20.dp))
 
                 FeatureHighlightRow(
                     icon = Icons.Rounded.Leaderboard,
-                    title = "Level 1–1000 Rank Progression",
-                    subtitle = "23 rank divisions with custom avatar frames & titles"
+                    title = "14 Custom Rank Emblems (Lv 1–100)",
+                    subtitle = "From Newbie I to Otaku God + Prestige tiers beyond 10,000 anime"
                 )
                 Spacer(Modifier.height(10.dp))
                 FeatureHighlightRow(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "Cloud Watchlist & Live Leaderboard",
-                    subtitle = "Real-time sync powered by Google Sign-In & Firestore"
+                    title = "Social Feed, Public Profiles & Favorites",
+                    subtitle = "Post reviews, star favorite characters, and follow top otakus"
                 )
                 Spacer(Modifier.height(10.dp))
                 FeatureHighlightRow(
@@ -214,8 +214,8 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 FeatureHighlightRow(
                     icon = Icons.Rounded.Shield,
-                    title = "Admin Moderation & Notices",
-                    subtitle = "Verified community reviews and curated seasonal picks"
+                    title = "Admin Console & Live Broadcasts",
+                    subtitle = "App version banners, community notices & moderation"
                 )
 
                 Spacer(Modifier.height(24.dp))
@@ -261,8 +261,8 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     enabled = !isLoading && !isAttemptingAuto,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = NeonCyan,
-                        contentColor = Color(0xFF04222B)
+                        containerColor = AccentViolet,
+                        contentColor = Color(0xFF0E091E)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -272,7 +272,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     if (isLoading || isAttemptingAuto) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
-                            color = Color(0xFF04222B),
+                            color = Color(0xFF0E091E),
                             strokeWidth = 2.5.dp
                         )
                         Spacer(Modifier.width(12.dp))
@@ -292,7 +292,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
 
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Admin console unlocks automatically for ${RankSystem.ADMIN_EMAIL}",
+                    text = "Signed-in Google accounts keep your email private and sync your watchlist.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -313,7 +313,7 @@ private fun FeatureHighlightRow(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -323,13 +323,13 @@ private fun FeatureHighlightRow(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(NeonCyan.copy(alpha = 0.14f)),
+                    .background(AccentViolet.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = NeonCyan,
+                    tint = AccentViolet,
                     modifier = Modifier.size(20.dp)
                 )
             }

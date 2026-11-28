@@ -10,34 +10,34 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val AniTrackDarkColorScheme = darkColorScheme(
-    primary = NeonCyan,
-    onPrimary = Color(0xFF04222B),
-    primaryContainer = Color(0xFF0D3B4C),
-    onPrimaryContainer = Color(0xFFCCFBF1),
-    secondary = NeonMagenta,
-    onSecondary = Color(0xFF3B0722),
+    primary = AccentViolet,
+    onPrimary = Color(0xFF0E091E),
+    primaryContainer = Color(0xFF281D4A),
+    onPrimaryContainer = Color(0xFFEDE9FE),
+    secondary = AccentPink,
+    onSecondary = Color(0xFF33061C),
     secondaryContainer = Color(0xFF4A1332),
     onSecondaryContainer = Color(0xFFFCE7F3),
     tertiary = MythicGold,
     onTertiary = Color(0xFF332000),
     tertiaryContainer = Color(0xFF473005),
     onTertiaryContainer = Color(0xFFFEF3C7),
-    background = MidnightBg,
+    background = CosmicBg,
     onBackground = TextPrimary,
-    surface = MidnightSurface,
+    surface = CosmicSurface,
     onSurface = TextPrimary,
-    surfaceVariant = MidnightSurfaceVariant,
+    surfaceVariant = CosmicSurface2,
     onSurfaceVariant = TextSecondary,
-    outline = MidnightOutline,
+    outline = CosmicOutline,
     error = CrimsonDanger,
-    onError = Color.White
+    onError = Color(0xFF2B060D)
 )
 
 private val AniTrackLightColorScheme = lightColorScheme(
     primary = LightPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFCFFAFE),
-    onPrimaryContainer = Color(0xFF083344),
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = Color(0xFF2E1065),
     secondary = LightSecondary,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFFCE7F3),

@@ -4,15 +4,24 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.data.model.AdminNotice
-import com.example.data.model.AnimeReview
+import com.example.data.model.AppConfig
 import com.example.data.model.CatalogPick
+import com.example.data.model.CommunityPost
+import com.example.data.model.FavoriteCharacter
+import com.example.data.model.FollowerEntry
+import com.example.data.model.FollowingEntry
 import com.example.data.model.LeaderboardEntry
+import com.example.data.model.PostComment
 import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListApi
+import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
+import com.example.data.network.AniListTitle
+import com.example.data.network.AnimeCharacterItem
 import com.example.data.network.GraphQlRequest
+import com.example.data.network.JikanApi
 import com.example.domain.RankSystem
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -22,16 +31,26 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import retrofit2.HttpException
 import kotlin.coroutines.cancellation.CancellationException
+
+class UsernameTakenException(message: String) : Exception(message)
+
+data class SessionBootstrapResult(
+    val profile: UserProfile,
+    val isNewUser: Boolean
+)
 
 class AniTrackRepository(
     private val db: FirebaseFirestore,
+    private val jikanApi: JikanApi = JikanApi.create(),
     private val aniListApi: AniListApi = AniListApi.create(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
@@ -52,21 +71,166 @@ class AniTrackRepository(
             user.email?.equals(RankSystem.ADMIN_EMAIL, ignoreCase = true) == true
     }
 
-    // --- AniList Public GraphQL Catalog ---
-    suspend fun fetchAnimeList(
-        sort: String = "TRENDING_DESC",
-        search: String? = null,
-        page: Int = 1,
-        perPage: Int = 24
+    private fun sanitizeAvatarUrl(url: String?): String? {
+        val trimmed = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            trimmed.startsWith("data:image/") && trimmed.length <= 60_000 -> trimmed
+            !trimmed.startsWith("data:") && trimmed.length <= 500 -> trimmed
+            else -> null
+        }
+    }
+
+    private suspend fun <T> jikanWithRetry(tries: Int = 3, block: suspend () -> T): T {
+        var lastError: Exception? = null
+        for (attempt in 1..tries) {
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpException) {
+                if (e.code() == 429 && attempt < tries) {
+                    lastError = e
+                    delay(1000L * attempt)
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("Jikan rate limit")
+    }
+
+    // --- Public Anime Catalog (Jikan v4 primary with 429 retry, AniList GraphQL & offline fallback) ---
+    suspend fun fetchTopAnime(filter: String? = null, limit: Int = 25): Result<List<AniListMedia>> {
+        return try {
+            val jikanRes = jikanWithRetry {
+                jikanApi.getTopAnime(filter = filter, limit = limit)
+            }.data
+                .map { it.toAniListMedia() }
+                .filter { it.id > 0 }
+            if (jikanRes.isNotEmpty()) {
+                Result.success(jikanRes)
+            } else {
+                fetchAniListFallback(
+                    sort = if (filter == "airing") "TRENDING_DESC" else "SCORE_DESC",
+                    search = null,
+                    perPage = limit
+                ).recoverCatching { OFFLINE_FALLBACK_CATALOG }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Jikan fetchTopAnime failed, falling back to AniList", e)
+            fetchAniListFallback(
+                sort = if (filter == "airing") "TRENDING_DESC" else "SCORE_DESC",
+                search = null,
+                perPage = limit
+            ).recoverCatching { OFFLINE_FALLBACK_CATALOG }
+        }
+    }
+
+    suspend fun fetchSeasonalAnime(limit: Int = 20): Result<List<AniListMedia>> {
+        return try {
+            val jikanRes = jikanWithRetry {
+                jikanApi.getSeasonalNow(limit = limit)
+            }.data
+                .map { it.toAniListMedia() }
+                .filter { it.id > 0 }
+            if (jikanRes.isNotEmpty()) {
+                Result.success(jikanRes)
+            } else {
+                fetchAniListFallback(sort = "TRENDING_DESC", search = null, perPage = limit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Jikan fetchSeasonalAnime failed, falling back to AniList", e)
+            fetchAniListFallback(sort = "TRENDING_DESC", search = null, perPage = limit)
+        }
+    }
+
+    suspend fun searchAnime(query: String, limit: Int = 25): Result<List<AniListMedia>> {
+        val clean = query.trim()
+        return try {
+            val jikanRes = jikanWithRetry {
+                jikanApi.searchAnime(
+                    query = clean.ifBlank { null },
+                    orderBy = if (clean.isBlank()) "popularity" else "members",
+                    sort = if (clean.isBlank()) "asc" else "desc",
+                    limit = limit
+                )
+            }.data.map { it.toAniListMedia() }.filter { it.id > 0 }
+            if (jikanRes.isNotEmpty()) {
+                Result.success(jikanRes)
+            } else {
+                fetchAniListFallback(sort = "POPULARITY_DESC", search = clean.ifBlank { null }, perPage = limit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Jikan searchAnime failed, falling back to AniList", e)
+            fetchAniListFallback(sort = "POPULARITY_DESC", search = clean.ifBlank { null }, perPage = limit)
+        }
+    }
+
+    suspend fun fetchAnimeById(animeId: Int): Result<AniListMedia> {
+        return try {
+            val dto = jikanWithRetry { jikanApi.getAnimeById(animeId) }.data
+            val media = dto?.toAniListMedia()?.takeIf { it.id > 0 }
+            if (media != null) {
+                Result.success(media)
+            } else {
+                OFFLINE_FALLBACK_CATALOG.firstOrNull { it.id == animeId }
+                    ?.let { Result.success(it) }
+                    ?: Result.failure(NoSuchElementException("Anime $animeId not found"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            OFFLINE_FALLBACK_CATALOG.firstOrNull { it.id == animeId }
+                ?.let { Result.success(it) }
+                ?: Result.failure(e)
+        }
+    }
+
+    suspend fun fetchAnimeCharacters(animeId: Int): Result<List<AnimeCharacterItem>> {
+        return try {
+            val chars = jikanWithRetry { jikanApi.getAnimeCharacters(animeId) }.data
+                .mapNotNull { wrapper ->
+                    val info = wrapper.character ?: return@mapNotNull null
+                    if (info.malId <= 0 || info.name.isNullOrBlank()) return@mapNotNull null
+                    AnimeCharacterItem(
+                        charId = info.malId,
+                        name = info.name,
+                        role = wrapper.role ?: "Supporting",
+                        imageUrl = info.images?.jpg?.imageUrl ?: info.images?.webp?.imageUrl,
+                        favorites = wrapper.favorites
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<AnimeCharacterItem> { it.role.equals("Main", ignoreCase = true) }
+                        .thenByDescending { it.favorites }
+                )
+                .take(18)
+            Result.success(chars)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load characters for anime $animeId", e)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun fetchAniListFallback(
+        sort: String,
+        search: String?,
+        perPage: Int
     ): Result<List<AniListMedia>> {
         return try {
             val vars = buildMap<String, Any?> {
-                put("page", page)
+                put("page", 1)
                 put("perPage", perPage)
                 put("sort", listOf(sort))
-                if (!search.isNullOrBlank()) {
-                    put("search", search.trim())
-                }
+                if (!search.isNullOrBlank()) put("search", search)
             }
             val response = aniListApi.queryAnime(
                 GraphQlRequest(query = AniListApi.DISCOVER_QUERY, variables = vars)
@@ -75,13 +239,12 @@ class AniTrackRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("AniListApi", "Failed to fetch AniList catalog", e)
             Result.failure(e)
         }
     }
 
-    // --- Bootstrap User Profile & Public Leaderboard ---
-    suspend fun ensureUserProfileAndSync(user: FirebaseUser): Result<UserProfile> {
+    // --- Bootstrap User Profile & Public Leaderboard (No Gmail PII stored in Firestore) ---
+    suspend fun ensureUserProfileAndSync(user: FirebaseUser): Result<SessionBootstrapResult> {
         val path = "users/${user.uid}"
         return try {
             val uid = user.uid
@@ -89,24 +252,29 @@ class AniTrackRepository(
             val snap = userRef.get().await()
             val isAdmin = user.isEmailVerified &&
                 user.email?.equals(RankSystem.ADMIN_EMAIL, ignoreCase = true) == true
-            val safeName = (user.displayName?.takeIf { it.isNotBlank() } ?: "Otaku").take(80)
-            val safeEmail = (user.email ?: "").take(200)
-            val safePhoto = user.photoUrl?.toString()?.take(500)
+            val safeName = RankSystem.normalizeDisplayName(
+                user.displayName?.takeIf { it.isNotBlank() } ?: "Otaku"
+            ).ifBlank { "Otaku" }.take(24)
+            val safePhoto = sanitizeAvatarUrl(user.photoUrl?.toString())
 
+            val isNewUser: Boolean
             val profile: UserProfile
             if (!snap.exists()) {
+                isNewUser = true
                 val createMap = mapOf(
                     "uid" to uid,
                     "displayName" to safeName,
-                    "email" to safeEmail,
+                    "nameSet" to false,
                     "photoUrl" to safePhoto,
+                    "bio" to "",
                     "role" to if (isAdmin) "admin" else "user",
                     "banned" to false,
                     "verified" to isAdmin,
                     "animeCount" to 0L,
                     "episodes" to 0L,
                     "reviews" to 0L,
-                    "level" to 1L,
+                    "level" to 0L,
+                    "prestige" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
@@ -115,42 +283,58 @@ class AniTrackRepository(
                     id = uid,
                     uid = uid,
                     displayName = safeName,
-                    email = safeEmail,
+                    usernameKey = null,
+                    nameSet = false,
                     photoUrl = safePhoto,
+                    bio = "",
                     role = if (isAdmin) "admin" else "user",
                     banned = false,
                     verified = isAdmin,
                     animeCount = 0L,
                     episodes = 0L,
                     reviews = 0L,
-                    level = 1L
+                    level = 0L,
+                    prestige = 0L
                 )
             } else {
+                isNewUser = false
                 val existing = snap.toObject(
                     UserProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: UserProfile(id = uid, uid = uid, displayName = safeName, email = safeEmail)
+                ) ?: UserProfile(id = uid, uid = uid, displayName = safeName)
 
+                val computedLevel = RankSystem.levelFrom(existing.animeCount.toInt()).toLong()
+                val computedPrestige = RankSystem.prestigeOf(existing.animeCount.toInt()).toLong()
+                val resolvedName = existing.displayName.ifBlank { safeName }
+                val resolvedPhoto = sanitizeAvatarUrl(existing.photoUrl) ?: safePhoto
                 val patch = mutableMapOf<String, Any?>(
-                    "displayName" to safeName,
-                    "photoUrl" to safePhoto,
+                    "displayName" to resolvedName,
+                    "photoUrl" to resolvedPhoto,
+                    "level" to computedLevel,
+                    "prestige" to computedPrestige,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (snap.contains("email")) {
+                    // Scrub any legacy Gmail field from user documents
+                    patch["email"] = FieldValue.delete()
+                }
                 if (isAdmin && existing.role != "admin") {
                     patch["role"] = "admin"
                     patch["verified"] = true
                 }
                 userRef.update(patch.filterValues { it != null }).await()
                 profile = existing.copy(
-                    displayName = safeName,
-                    photoUrl = safePhoto,
+                    displayName = resolvedName,
+                    photoUrl = resolvedPhoto,
+                    level = computedLevel,
+                    prestige = computedPrestige,
                     role = if (isAdmin) "admin" else existing.role,
                     verified = if (isAdmin) true else existing.verified
                 )
             }
 
             syncLeaderboardEntry(profile)
-            Result.success(profile)
+            Result.success(SessionBootstrapResult(profile = profile, isNewUser = isNewUser))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -164,14 +348,20 @@ class AniTrackRepository(
         try {
             val lbRef = db.collection("leaderboard").document(profile.uid)
             val snap = lbRef.get().await()
-            val rankLabel = RankSystem.getRank(profile.level.toInt()).label.take(40)
+            val safeLevel = profile.level.coerceIn(0L, 100L)
+            val safePrestige = profile.prestige.coerceIn(0L, 1000L)
+            val rankLabel = RankSystem.getRank(safeLevel.toInt()).label.take(40)
             val isAdmin = isCurrentUserAdmin()
             if (!snap.exists()) {
                 val payload = mapOf(
                     "uid" to profile.uid,
                     "displayName" to profile.displayName.ifBlank { "Otaku" }.take(80),
-                    "photoUrl" to profile.photoUrl?.take(500),
-                    "level" to profile.level.coerceIn(1L, 1000L),
+                    "usernameKey" to profile.usernameKey?.take(24),
+                    "nameSet" to profile.nameSet,
+                    "photoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                    "bio" to profile.bio.take(300),
+                    "level" to safeLevel,
+                    "prestige" to safePrestige,
                     "rankLabel" to rankLabel,
                     "animeCount" to profile.animeCount.coerceAtLeast(0L),
                     "episodes" to profile.episodes.coerceAtLeast(0L),
@@ -185,8 +375,12 @@ class AniTrackRepository(
             } else {
                 val updatePayload = mapOf(
                     "displayName" to profile.displayName.ifBlank { "Otaku" }.take(80),
-                    "photoUrl" to profile.photoUrl?.take(500),
-                    "level" to profile.level.coerceIn(1L, 1000L),
+                    "usernameKey" to profile.usernameKey?.take(24),
+                    "nameSet" to profile.nameSet,
+                    "photoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                    "bio" to profile.bio.take(300),
+                    "level" to safeLevel,
+                    "prestige" to safePrestige,
                     "rankLabel" to rankLabel,
                     "animeCount" to profile.animeCount.coerceAtLeast(0L),
                     "episodes" to profile.episodes.coerceAtLeast(0L),
@@ -240,6 +434,26 @@ class AniTrackRepository(
         )
     }
 
+    fun observePublicWatchlist(targetUid: String, currentUid: String): Flow<List<WatchlistEntry>> = flow {
+        val path = "leaderboard/$targetUid/watchlist"
+        emitAll(
+            db.collection("leaderboard").document(targetUid).collection("watchlist")
+                .whereEqualTo("publicVisible", true)
+                .limit(100)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WatchlistEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, currentUid)
+                    throw error
+                }
+        )
+    }
+
     fun observeLeaderboard(userId: String): Flow<List<LeaderboardEntry>> = flow {
         val path = "leaderboard"
         emitAll(
@@ -252,7 +466,9 @@ class AniTrackRepository(
                         LeaderboardEntry::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedWith(
-                        compareByDescending<LeaderboardEntry> { it.level }
+                        compareByDescending<LeaderboardEntry> { it.prestige }
+                            .thenByDescending { it.level }
+                            .thenByDescending { it.animeCount }
                             .thenByDescending { it.episodes }
                     )
                 }
@@ -263,18 +479,109 @@ class AniTrackRepository(
         )
     }
 
-    fun observeReviews(userId: String): Flow<List<AnimeReview>> = flow {
-        val path = "reviews"
+    fun observePosts(userId: String): Flow<List<CommunityPost>> = flow {
+        val path = "posts"
         emitAll(
-            db.collection("reviews")
+            db.collection("posts")
                 .whereEqualTo("publicVisible", true)
                 .limit(100)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
-                        AnimeReview::class.java,
+                        CommunityPost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observePostLike(postId: String, userId: String): Flow<Boolean> = flow {
+        val path = "posts/$postId/likes/$userId"
+        emitAll(
+            db.collection("posts").document(postId).collection("likes").document(userId)
+                .snapshots()
+                .map { it.exists() }
+                .catch { error ->
+                    handleFlowError(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observePostComments(postId: String, userId: String): Flow<List<PostComment>> = flow {
+        val path = "posts/$postId/comments"
+        emitAll(
+            db.collection("posts").document(postId).collection("comments")
+                .whereEqualTo("publicVisible", true)
+                .limit(50)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PostComment::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeFavorites(targetUid: String, currentUid: String): Flow<List<FavoriteCharacter>> = flow {
+        val path = "leaderboard/$targetUid/favorites"
+        emitAll(
+            db.collection("leaderboard").document(targetUid).collection("favorites")
+                .whereEqualTo("publicVisible", true)
+                .limit(50)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        FavoriteCharacter::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, currentUid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeFollowers(targetUid: String, currentUid: String): Flow<List<FollowerEntry>> = flow {
+        val path = "leaderboard/$targetUid/followers"
+        emitAll(
+            db.collection("leaderboard").document(targetUid).collection("followers")
+                .whereEqualTo("publicVisible", true)
+                .limit(100)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        FollowerEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, currentUid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeFollowing(userId: String): Flow<Set<String>> = flow {
+        val path = "users/$userId/following"
+        emitAll(
+            db.collection("users").document(userId).collection("following")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        FollowingEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).map { it.targetUid.ifBlank { it.id } }.toSet()
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, userId)
@@ -323,6 +630,25 @@ class AniTrackRepository(
         )
     }
 
+    fun observeAppConfig(userId: String): Flow<AppConfig?> = flow {
+        val path = "config/app"
+        emitAll(
+            db.collection("config").document("app")
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        AppConfig::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
     fun observeAllUsersForAdmin(userId: String): Flow<List<UserProfile>> = flow {
         val path = "users"
         emitAll(
@@ -333,7 +659,11 @@ class AniTrackRepository(
                     snapshot.toObjects(
                         UserProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.level }
+                    ).sortedWith(
+                        compareByDescending<UserProfile> { it.prestige }
+                            .thenByDescending { it.level }
+                            .thenByDescending { it.animeCount }
+                    )
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, userId)
@@ -380,10 +710,14 @@ class AniTrackRepository(
             val safeScore = score.coerceIn(0, 10)
             val safeGenres = genres.take(10)
 
-            val docRef = db.collection("users").document(activeUid)
+            val privateRef = db.collection("users").document(activeUid)
                 .collection("watchlist").document(animeId.toString())
-            val existing = docRef.get().await()
+            val publicRef = db.collection("leaderboard").document(activeUid)
+                .collection("watchlist").document(animeId.toString())
+            val existing = privateRef.get().await()
+            val publicExisting = publicRef.get().await()
 
+            val batch = db.batch()
             if (!existing.exists()) {
                 val createMap = mapOf(
                     "userId" to activeUid,
@@ -395,10 +729,12 @@ class AniTrackRepository(
                     "totalEpisodes" to safeTotal.toLong(),
                     "score" to safeScore.toLong(),
                     "genres" to safeGenres,
+                    "publicVisible" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                docRef.set(createMap).await()
+                batch.set(privateRef, createMap)
+                batch.set(publicRef, createMap)
             } else {
                 val updateMap = mapOf(
                     "title" to safeTitle,
@@ -410,8 +746,28 @@ class AniTrackRepository(
                     "genres" to safeGenres,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                docRef.update(updateMap).await()
+                batch.update(privateRef, updateMap)
+                if (publicExisting.exists()) {
+                    batch.update(publicRef, updateMap)
+                } else {
+                    val createPublicMap = mapOf(
+                        "userId" to activeUid,
+                        "animeId" to animeId.toLong(),
+                        "title" to safeTitle,
+                        "coverUrl" to coverUrl?.take(500),
+                        "status" to status.name,
+                        "episodesWatched" to safeEpisodes.toLong(),
+                        "totalEpisodes" to safeTotal.toLong(),
+                        "score" to safeScore.toLong(),
+                        "genres" to safeGenres,
+                        "publicVisible" to true,
+                        "createdAt" to (existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    batch.set(publicRef, createPublicMap)
+                }
             }
+            batch.commit().await()
 
             recalculateAndSyncStats(activeUid)
             Result.success(Unit)
@@ -428,10 +784,16 @@ class AniTrackRepository(
         val docPath = "users/$uid/watchlist/$animeId"
         return try {
             val activeUid = requireUserId()
-            db.collection("users").document(activeUid)
-                .collection("watchlist").document(animeId.toString())
-                .delete()
-                .await()
+            val batch = db.batch()
+            batch.delete(
+                db.collection("users").document(activeUid)
+                    .collection("watchlist").document(animeId.toString())
+            )
+            batch.delete(
+                db.collection("leaderboard").document(activeUid)
+                    .collection("watchlist").document(animeId.toString())
+            )
+            batch.commit().await()
             recalculateAndSyncStats(activeUid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -449,7 +811,7 @@ class AniTrackRepository(
             WatchlistEntry::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
         )
-        val animeCount = entries.size
+        val animeCount = entries.count { it.watchStatus == WatchStatus.COMPLETED }
         val episodesSum = entries.sumOf { it.episodesWatched.toInt().coerceAtLeast(0) }
 
         val userRef = db.collection("users").document(uid)
@@ -460,7 +822,8 @@ class AniTrackRepository(
         ) ?: return
 
         val newReviews = (currentProfile.reviews.toInt() + reviewsDelta).coerceAtLeast(0)
-        val newLevel = RankSystem.computeLevel(animeCount, episodesSum, newReviews)
+        val newLevel = RankSystem.levelFrom(animeCount)
+        val newPrestige = RankSystem.prestigeOf(animeCount)
 
         userRef.update(
             mapOf(
@@ -468,6 +831,7 @@ class AniTrackRepository(
                 "episodes" to episodesSum.toLong(),
                 "reviews" to newReviews.toLong(),
                 "level" to newLevel.toLong(),
+                "prestige" to newPrestige.toLong(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -476,50 +840,149 @@ class AniTrackRepository(
             animeCount = animeCount.toLong(),
             episodes = episodesSum.toLong(),
             reviews = newReviews.toLong(),
-            level = newLevel.toLong()
+            level = newLevel.toLong(),
+            prestige = newPrestige.toLong()
         )
         syncLeaderboardEntry(updatedProfile)
     }
 
-    // --- Community Reviews ---
-    suspend fun postReview(
-        profile: UserProfile,
+    // --- Favorite Characters ---
+    suspend fun toggleFavoriteCharacter(
+        character: AnimeCharacterItem,
         animeId: Int,
         animeTitle: String,
-        animeCoverUrl: String?,
-        rating: Int,
-        body: String
+        currentlyFavorited: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: "unauthenticated"
-        val docRef = db.collection("reviews").document()
-        val docPath = "reviews/${docRef.id}"
+        val docPath = "leaderboard/$uid/favorites/${character.charId}"
         return try {
             val activeUid = requireUserId()
-            require(!profile.banned) { "Your account is currently suspended from posting reviews." }
-            val trimmedBody = body.trim()
-            require(trimmedBody.length in 5..2000) { "Review must be between 5 and 2000 characters." }
-            val safeRating = rating.coerceIn(1, 10)
-            val safeRankLabel = RankSystem.getRank(profile.level.toInt()).label.take(40)
+            val ref = db.collection("leaderboard").document(activeUid)
+                .collection("favorites").document(character.charId.toString())
+            if (currentlyFavorited) {
+                ref.delete().await()
+            } else {
+                val payload = mapOf(
+                    "userId" to activeUid,
+                    "charId" to character.charId.toLong(),
+                    "name" to character.name.take(120),
+                    "imageUrl" to character.imageUrl?.take(500),
+                    "animeId" to animeId.coerceAtLeast(1).toLong(),
+                    "animeTitle" to animeTitle.ifBlank { "Anime" }.take(200),
+                    "role" to character.role.take(40),
+                    "publicVisible" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                ref.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
 
-            val payload = mapOf(
+    // --- Follow / Unfollow Public Users ---
+    suspend fun toggleFollowUser(
+        targetUid: String,
+        myProfile: UserProfile,
+        currentlyFollowing: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "leaderboard/$targetUid/followers/$uid"
+        return try {
+            val activeUid = requireUserId()
+            require(targetUid != activeUid) { "You cannot follow yourself." }
+            val followerRef = db.collection("leaderboard").document(targetUid)
+                .collection("followers").document(activeUid)
+            val followingRef = db.collection("users").document(activeUid)
+                .collection("following").document(targetUid)
+
+            val batch = db.batch()
+            if (currentlyFollowing) {
+                batch.delete(followerRef)
+                batch.delete(followingRef)
+            } else {
+                val followerMap = mapOf(
+                    "followerUid" to activeUid,
+                    "followerName" to myProfile.displayName.ifBlank { "Otaku" }.take(80),
+                    "followerPhotoUrl" to sanitizeAvatarUrl(myProfile.photoUrl),
+                    "followerLevel" to myProfile.level.coerceIn(0L, 100L),
+                    "followerPrestige" to myProfile.prestige.coerceIn(0L, 1000L),
+                    "targetUid" to targetUid,
+                    "publicVisible" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(followerRef, followerMap)
+                batch.set(
+                    followingRef,
+                    mapOf(
+                        "targetUid" to targetUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Community Feed Posts, Likes & Comments ---
+    suspend fun createPost(
+        profile: UserProfile,
+        type: String,
+        text: String,
+        animeId: Int? = null,
+        animeTitle: String? = null,
+        animeCoverUrl: String? = null,
+        rating: Int? = null
+    ): Result<Unit> {
+        val docRef = db.collection("posts").document()
+        val docPath = "posts/${docRef.id}"
+        return try {
+            val activeUid = requireUserId()
+            require(!profile.banned) { "Your account is suspended from posting." }
+            val trimmed = text.trim()
+            require(trimmed.length in 1..2000) { "Post must be between 1 and 2000 characters." }
+            val safeType = if (type == "review" && animeId != null && animeId >= 1) "review" else "text"
+            val safeLevel = profile.level.coerceIn(0L, 100L)
+            val safePrestige = profile.prestige.coerceIn(0L, 1000L)
+            val rankLabel = RankSystem.getRank(safeLevel.toInt()).label.take(40)
+
+            val payload = mutableMapOf<String, Any?>(
                 "uid" to activeUid,
                 "authorName" to profile.displayName.ifBlank { "Otaku" }.take(80),
-                "authorPhotoUrl" to profile.photoUrl?.take(500),
-                "authorLevel" to profile.level.coerceIn(1L, 1000L),
-                "authorRankLabel" to safeRankLabel,
+                "authorPhotoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                "authorLevel" to safeLevel,
+                "authorPrestige" to safePrestige,
+                "authorRankLabel" to rankLabel,
                 "authorVerified" to if (isCurrentUserAdmin()) profile.verified else false,
-                "animeId" to animeId.toLong(),
-                "animeTitle" to animeTitle.trim().ifBlank { "Anime" }.take(200),
-                "animeCoverUrl" to animeCoverUrl?.take(500),
-                "rating" to safeRating.toLong(),
-                "body" to trimmedBody,
+                "type" to safeType,
+                "text" to trimmed,
+                "likesCount" to 0L,
+                "commentsCount" to 0L,
                 "publicVisible" to true,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
+            )
+            if (safeType == "review" && animeId != null) {
+                payload["animeId"] = animeId.toLong()
+                payload["animeTitle"] = (animeTitle ?: "Anime").trim().take(200)
+                if (!animeCoverUrl.isNullOrBlank()) payload["animeCoverUrl"] = animeCoverUrl.take(500)
+                if (rating != null) payload["rating"] = rating.coerceIn(1, 10).toLong()
+            }
 
-            docRef.set(payload).await()
-            recalculateAndSyncStats(activeUid, reviewsDelta = 1)
+            docRef.set(payload.filterValues { it != null }).await()
+            if (safeType == "review") {
+                recalculateAndSyncStats(activeUid, reviewsDelta = 1)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -529,13 +992,11 @@ class AniTrackRepository(
         }
     }
 
-    suspend fun deleteReview(reviewId: String): Result<Unit> {
-        val docPath = "reviews/$reviewId"
+    suspend fun deletePost(postId: String): Result<Unit> {
+        val docPath = "posts/$postId"
         return try {
-            val activeUid = requireUserId()
-            require(reviewId.isNotBlank()) { "Review ID cannot be blank" }
-            db.collection("reviews").document(reviewId).delete().await()
-            recalculateAndSyncStats(activeUid, reviewsDelta = 0)
+            requireUserId()
+            db.collection("posts").document(postId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -545,25 +1006,276 @@ class AniTrackRepository(
         }
     }
 
-    // --- Profile Custom Title ---
-    suspend fun updateCustomTitle(customTitle: String): Result<Unit> {
+    suspend fun toggleLikePost(postId: String, currentlyLiked: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "posts/$postId/likes/$uid"
+        return try {
+            val activeUid = requireUserId()
+            val postRef = db.collection("posts").document(postId)
+            val likeRef = postRef.collection("likes").document(activeUid)
+
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val likeSnap = tx.get(likeRef)
+                val currentLikes = (postSnap.getLong("likesCount") ?: 0L).coerceAtLeast(0L)
+                if (likeSnap.exists()) {
+                    tx.delete(likeRef)
+                    if (currentLikes > 0L) {
+                        tx.update(
+                            postRef,
+                            mapOf(
+                                "likesCount" to currentLikes - 1L,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                } else {
+                    tx.set(
+                        likeRef,
+                        mapOf(
+                            "uid" to activeUid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.update(
+                        postRef,
+                        mapOf(
+                            "likesCount" to currentLikes + 1L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addComment(postId: String, profile: UserProfile, text: String): Result<Unit> {
+        val commentRef = db.collection("posts").document(postId).collection("comments").document()
+        val docPath = "posts/$postId/comments/${commentRef.id}"
+        return try {
+            val activeUid = requireUserId()
+            require(!profile.banned) { "Your account is suspended from commenting." }
+            val trimmed = text.trim()
+            require(trimmed.length in 1..600) { "Comment must be 1 to 600 characters." }
+
+            val postRef = db.collection("posts").document(postId)
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val currentComments = (postSnap.getLong("commentsCount") ?: 0L).coerceAtLeast(0L)
+                val payload = mapOf(
+                    "uid" to activeUid,
+                    "authorName" to profile.displayName.ifBlank { "Otaku" }.take(80),
+                    "authorPhotoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                    "authorLevel" to profile.level.coerceIn(0L, 100L),
+                    "authorPrestige" to profile.prestige.coerceIn(0L, 1000L),
+                    "authorVerified" to if (isCurrentUserAdmin()) profile.verified else false,
+                    "text" to trimmed,
+                    "publicVisible" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                tx.set(commentRef, payload)
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "commentsCount" to currentComments + 1L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteComment(postId: String, commentId: String): Result<Unit> {
+        val docPath = "posts/$postId/comments/$commentId"
+        return try {
+            requireUserId()
+            val postRef = db.collection("posts").document(postId)
+            val commentRef = postRef.collection("comments").document(commentId)
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val currentComments = (postSnap.getLong("commentsCount") ?: 0L).coerceAtLeast(0L)
+                tx.delete(commentRef)
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "commentsCount" to (currentComments - 1L).coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Unique Username Claim, Profile Photo & Bio Edit ---
+    suspend fun claimUsername(rawName: String): Result<String> {
         val uid = auth.currentUser?.uid ?: "unauthenticated"
         val docPath = "users/$uid"
         return try {
             val activeUid = requireUserId()
-            val cleaned = customTitle.trim().take(50)
-            db.collection("users").document(activeUid).update(
+            val cleanName = RankSystem.normalizeDisplayName(rawName)
+            if (!RankSystem.isValidDisplayName(cleanName)) {
+                return Result.failure(
+                    IllegalArgumentException("Use 2–24 characters (letters, numbers, spaces, _ . -)")
+                )
+            }
+            val key = RankSystem.usernameKeyOf(cleanName)
+            val userRef = db.collection("users").document(activeUid)
+            val lbRef = db.collection("leaderboard").document(activeUid)
+            val nameRef = db.collection("usernames").document(key)
+            val currentUser = auth.currentUser
+            val isAdmin = isCurrentUserAdmin()
+            val fallbackPhoto = sanitizeAvatarUrl(currentUser?.photoUrl?.toString())
+
+            db.runTransaction { tx ->
+                // All reads MUST happen before any writes in Firestore transactions
+                val nameSnap = tx.get(nameRef)
+                val userSnap = tx.get(userRef)
+                val lbSnap = tx.get(lbRef)
+                val oldKey = userSnap.getString("usernameKey")
+                val oldNameRef = if (!oldKey.isNullOrBlank() && oldKey != key) {
+                    db.collection("usernames").document(oldKey)
+                } else null
+                val oldNameSnap = oldNameRef?.let { tx.get(it) }
+
+                val ownerUid = nameSnap.getString("uid")
+                if (nameSnap.exists() && ownerUid != activeUid) {
+                    throw UsernameTakenException("That name is already taken")
+                }
+
+                if (oldNameSnap != null && oldNameSnap.exists() && oldNameSnap.getString("uid") == activeUid) {
+                    tx.delete(oldNameRef)
+                }
+                if (!nameSnap.exists()) {
+                    tx.set(nameRef, mapOf("uid" to activeUid))
+                }
+
+                if (!userSnap.exists()) {
+                    val createUserMap = mapOf(
+                        "uid" to activeUid,
+                        "displayName" to cleanName,
+                        "usernameKey" to key,
+                        "nameSet" to true,
+                        "photoUrl" to fallbackPhoto,
+                        "bio" to "",
+                        "role" to if (isAdmin) "admin" else "user",
+                        "banned" to false,
+                        "verified" to isAdmin,
+                        "animeCount" to 0L,
+                        "episodes" to 0L,
+                        "reviews" to 0L,
+                        "level" to 0L,
+                        "prestige" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    tx.set(userRef, createUserMap)
+                } else {
+                    tx.update(
+                        userRef,
+                        mapOf(
+                            "displayName" to cleanName,
+                            "usernameKey" to key,
+                            "nameSet" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (!lbSnap.exists()) {
+                    val existingAnime = (userSnap.getLong("animeCount") ?: 0L).coerceAtLeast(0L)
+                    val lvl = RankSystem.levelFrom(existingAnime.toInt()).toLong()
+                    val prestige = RankSystem.prestigeOf(existingAnime.toInt()).toLong()
+                    val createLbMap = mapOf(
+                        "uid" to activeUid,
+                        "displayName" to cleanName,
+                        "usernameKey" to key,
+                        "nameSet" to true,
+                        "photoUrl" to (sanitizeAvatarUrl(userSnap.getString("photoUrl")) ?: fallbackPhoto),
+                        "bio" to (userSnap.getString("bio") ?: "").take(300),
+                        "level" to lvl,
+                        "prestige" to prestige,
+                        "rankLabel" to RankSystem.getRank(lvl.toInt()).label.take(40),
+                        "animeCount" to existingAnime,
+                        "episodes" to (userSnap.getLong("episodes") ?: 0L).coerceAtLeast(0L),
+                        "reviews" to (userSnap.getLong("reviews") ?: 0L).coerceAtLeast(0L),
+                        "verified" to if (isAdmin) (userSnap.getBoolean("verified") == true) else false,
+                        "customTitle" to userSnap.getString("customTitle")?.take(50),
+                        "publicVisible" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    tx.set(lbRef, createLbMap)
+                } else {
+                    tx.update(
+                        lbRef,
+                        mapOf(
+                            "displayName" to cleanName,
+                            "usernameKey" to key,
+                            "nameSet" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(cleanName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UsernameTakenException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfilePhoto(photoUrl: String?): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "users/$uid"
+        return try {
+            val activeUid = requireUserId()
+            val sanitized = if (photoUrl == null) null else sanitizeAvatarUrl(photoUrl)
+                ?: return Result.failure(IllegalArgumentException("Image is too large or invalid format"))
+
+            val userRef = db.collection("users").document(activeUid)
+            val lbRef = db.collection("leaderboard").document(activeUid)
+            val lbExists = lbRef.get().await().exists()
+
+            val photoValue: Any = sanitized ?: FieldValue.delete()
+            val batch = db.batch()
+            batch.update(
+                userRef,
                 mapOf(
-                    "customTitle" to cleaned,
+                    "photoUrl" to photoValue,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
-            db.collection("leaderboard").document(activeUid).update(
-                mapOf(
-                    "customTitle" to cleaned,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (lbExists) {
+                batch.update(
+                    lbRef,
+                    mapOf(
+                        "photoUrl" to photoValue,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -573,7 +1285,102 @@ class AniTrackRepository(
         }
     }
 
-    // --- Admin Actions (lawlie147@gmail.com only) ---
+    suspend fun updateBio(bio: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "users/$uid"
+        return try {
+            val activeUid = requireUserId()
+            val safeBio = bio.trim().take(300)
+            val userRef = db.collection("users").document(activeUid)
+            val lbRef = db.collection("leaderboard").document(activeUid)
+            val lbExists = lbRef.get().await().exists()
+
+            val batch = db.batch()
+            batch.update(
+                userRef,
+                mapOf(
+                    "bio" to safeBio,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (lbExists) {
+                batch.update(
+                    lbRef,
+                    mapOf(
+                        "bio" to safeBio,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfileInfo(displayName: String, bio: String): Result<Unit> {
+        val nameRes = claimUsername(displayName)
+        if (nameRes.isFailure) return Result.failure(nameRes.exceptionOrNull()!!)
+        return updateBio(bio)
+    }
+
+    suspend fun updateCustomTitle(customTitle: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "users/$uid"
+        return try {
+            val activeUid = requireUserId()
+            val cleaned = customTitle.trim().take(50)
+            val batch = db.batch()
+            batch.update(
+                db.collection("users").document(activeUid),
+                mapOf("customTitle" to cleaned, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.update(
+                db.collection("leaderboard").document(activeUid),
+                mapOf("customTitle" to cleaned, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Admin Actions (verified admin JWT only; no Gmail stored in Firestore) ---
+    suspend fun publishAppVersion(latestVersion: String, notes: String): Result<Unit> {
+        val docPath = "config/app"
+        return try {
+            requireUserId()
+            require(isCurrentUserAdmin()) { "Admin privileges required." }
+            val safeVersion = latestVersion.trim().take(40)
+            val safeNotes = notes.trim().take(500)
+            require(safeVersion.isNotEmpty() && safeNotes.isNotEmpty()) {
+                "Version tag and release notes are required."
+            }
+            db.collection("config").document("app").set(
+                mapOf(
+                    "latestVersion" to safeVersion,
+                    "notes" to safeNotes,
+                    "publishedBy" to "AniTrack Admin",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun postAdminNotice(title: String, message: String): Result<Unit> {
         val docRef = db.collection("notices").document()
         val docPath = "notices/${docRef.id}"
@@ -588,7 +1395,7 @@ class AniTrackRepository(
             val payload = mapOf(
                 "title" to safeTitle,
                 "message" to safeMessage,
-                "authorEmail" to (auth.currentUser?.email ?: RankSystem.ADMIN_EMAIL).take(200),
+                "authorEmail" to "AniTrack Admin",
                 "active" to true,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -699,5 +1506,40 @@ class AniTrackRepository(
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
+    }
+
+    private companion object {
+        const val TAG = "AniTrackRepo"
+
+        val OFFLINE_FALLBACK_CATALOG = listOf(
+            AniListMedia(
+                id = 16498,
+                title = AniListTitle(romaji = "Shingeki no Kyojin", english = "Attack on Titan"),
+                coverImage = AniListCoverImage(
+                    large = "https://cdn.myanimelist.net/images/anime/10/47347.jpg",
+                    extraLarge = "https://cdn.myanimelist.net/images/anime/10/47347l.jpg"
+                ),
+                episodes = 25,
+                averageScore = 85,
+                seasonYear = 2013,
+                format = "TV",
+                genres = listOf("Action", "Drama", "Fantasy"),
+                studiosList = listOf("Wit Studio")
+            ),
+            AniListMedia(
+                id = 1535,
+                title = AniListTitle(romaji = "Death Note", english = "Death Note"),
+                coverImage = AniListCoverImage(
+                    large = "https://cdn.myanimelist.net/images/anime/9/9453.jpg",
+                    extraLarge = "https://cdn.myanimelist.net/images/anime/9/9453l.jpg"
+                ),
+                episodes = 37,
+                averageScore = 86,
+                seasonYear = 2006,
+                format = "TV",
+                genres = listOf("Mystery", "Suspense", "Supernatural"),
+                studiosList = listOf("Madhouse")
+            )
+        )
     }
 }

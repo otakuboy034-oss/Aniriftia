@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,9 +50,13 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
+import com.example.data.network.AniListCoverImage
+import com.example.data.network.AniListMedia
+import com.example.data.network.AniListTitle
+import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MythicGold
-import com.example.ui.theme.NeonCyan
 import com.example.ui.viewmodel.UiState
 
 @Composable
@@ -58,9 +64,11 @@ fun WatchlistScreen(
     watchlistState: UiState<List<WatchlistEntry>>,
     onIncrementEpisode: (WatchlistEntry) -> Unit,
     onRemoveEntry: (Int) -> Unit,
+    onAnimeClick: (AniListMedia) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableStateOf<WatchStatus?>(null) }
+    val allEntries = (watchlistState as? UiState.Success)?.data.orEmpty()
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyRow(
@@ -71,14 +79,23 @@ fun WatchlistScreen(
                 FilterChip(
                     selected = selectedFilter == null,
                     onClick = { selectedFilter = null },
-                    label = { Text("All") }
+                    label = { Text("All (${allEntries.size})") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentViolet.copy(alpha = 0.22f),
+                        selectedLabelColor = AccentViolet
+                    )
                 )
             }
             items(WatchStatus.entries) { status ->
+                val count = allEntries.count { it.watchStatus == status }
                 FilterChip(
                     selected = selectedFilter == status,
                     onClick = { selectedFilter = status },
-                    label = { Text(status.label) }
+                    label = { Text("${status.label} ($count)") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentViolet.copy(alpha = 0.22f),
+                        selectedLabelColor = AccentViolet
+                    )
                 )
             }
         }
@@ -86,7 +103,7 @@ fun WatchlistScreen(
         when (watchlistState) {
             UiState.Loading -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = NeonCyan)
+                    CircularProgressIndicator(color = AccentViolet)
                 }
             }
             is UiState.Error -> {
@@ -114,17 +131,17 @@ fun WatchlistScreen(
                             Icon(
                                 imageVector = Icons.Rounded.BookmarkBorder,
                                 contentDescription = null,
-                                tint = NeonCyan,
+                                tint = AccentViolet,
                                 modifier = Modifier.size(56.dp)
                             )
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = "Your watchlist is empty",
+                                text = "Your list is empty",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Tap any anime in Discover to start tracking episodes and earning Rank XP!",
+                                text = "Open any anime in Home or Browse to track episodes and level up your rank!",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -138,6 +155,20 @@ fun WatchlistScreen(
                         items(itemsList, key = { it.animeId }) { entry ->
                             WatchlistCard(
                                 entry = entry,
+                                onClick = {
+                                    onAnimeClick(
+                                        AniListMedia(
+                                            id = entry.animeId.toInt(),
+                                            title = AniListTitle(english = entry.title),
+                                            coverImage = AniListCoverImage(
+                                                large = entry.coverUrl,
+                                                extraLarge = entry.coverUrl
+                                            ),
+                                            episodes = entry.totalEpisodes.toInt().takeIf { it > 0 },
+                                            genres = entry.genres
+                                        )
+                                    )
+                                },
                                 onIncrementEpisode = { onIncrementEpisode(entry) },
                                 onRemove = { onRemoveEntry(entry.animeId.toInt()) }
                             )
@@ -152,6 +183,7 @@ fun WatchlistScreen(
 @Composable
 private fun WatchlistCard(
     entry: WatchlistEntry,
+    onClick: () -> Unit,
     onIncrementEpisode: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -164,7 +196,9 @@ private fun WatchlistCard(
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
             .testTag("watchlist_card_${entry.animeId}")
     ) {
         Row(
@@ -193,14 +227,20 @@ private fun WatchlistCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val statusColor = when (entry.watchStatus) {
+                        WatchStatus.COMPLETED -> EmeraldSuccess
+                        WatchStatus.ON_HOLD -> MythicGold
+                        WatchStatus.DROPPED -> CrimsonDanger
+                        else -> AccentViolet
+                    }
                     Surface(
-                        color = NeonCyan.copy(alpha = 0.16f),
+                        color = statusColor.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = entry.watchStatus.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeonCyan,
+                            color = statusColor,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
@@ -235,7 +275,7 @@ private fun WatchlistCard(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = if (entry.watchStatus == WatchStatus.COMPLETED) EmeraldSuccess else NeonCyan,
+                    color = if (entry.watchStatus == WatchStatus.COMPLETED) EmeraldSuccess else AccentViolet,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     strokeCap = StrokeCap.Round
                 )
@@ -246,7 +286,7 @@ private fun WatchlistCard(
                     onClick = onIncrementEpisode,
                     modifier = Modifier.testTag("quick_add_ep_${entry.animeId}")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Watch +1 episode", tint = NeonCyan)
+                    Icon(Icons.Rounded.Add, contentDescription = "Watch +1 episode", tint = AccentViolet)
                 }
                 IconButton(
                     onClick = onRemove,

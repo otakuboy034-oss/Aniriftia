@@ -9,13 +9,15 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class WatchStatus(val label: String) {
     WATCHING("Watching"),
     COMPLETED("Completed"),
-    PLAN_TO_WATCH("Plan to Watch"),
     ON_HOLD("On Hold"),
+    PLANNING("Planning"),
     DROPPED("Dropped");
 
     companion object {
-        fun fromRaw(raw: String?): WatchStatus =
-            entries.firstOrNull { it.name == raw } ?: WATCHING
+        fun fromRaw(raw: String?): WatchStatus = when (raw) {
+            "PLAN_TO_WATCH" -> PLANNING
+            else -> entries.firstOrNull { it.name == raw } ?: WATCHING
+        }
     }
 }
 
@@ -25,8 +27,10 @@ data class UserProfile(
     @DocumentId val id: String = "",
     val uid: String = "",
     val displayName: String = "",
-    val email: String = "",
+    val usernameKey: String? = null,
+    val nameSet: Boolean = false,
     val photoUrl: String? = null,
+    val bio: String = "",
     val role: String = "user",
     val banned: Boolean = false,
     val verified: Boolean = false,
@@ -34,7 +38,8 @@ data class UserProfile(
     val animeCount: Long = 0L,
     val episodes: Long = 0L,
     val reviews: Long = 0L,
-    val level: Long = 1L,
+    val level: Long = 0L,
+    val prestige: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -55,6 +60,7 @@ data class WatchlistEntry(
     val totalEpisodes: Long = 0L,
     val score: Long = 0L,
     val genres: List<String> = emptyList(),
+    val publicVisible: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -68,9 +74,13 @@ data class LeaderboardEntry(
     @DocumentId val id: String = "",
     val uid: String = "",
     val displayName: String = "",
+    val usernameKey: String? = null,
+    val nameSet: Boolean = false,
     val photoUrl: String? = null,
-    val level: Long = 1L,
-    val rankLabel: String = "Warrior III",
+    val bio: String = "",
+    val level: Long = 0L,
+    val prestige: Long = 0L,
+    val rankLabel: String = "Unranked",
     val animeCount: Long = 0L,
     val episodes: Long = 0L,
     val reviews: Long = 0L,
@@ -82,22 +92,86 @@ data class LeaderboardEntry(
 
 @Keep
 @IgnoreExtraProperties
-data class AnimeReview(
+data class FavoriteCharacter(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val charId: Long = 0L,
+    val name: String = "",
+    val imageUrl: String? = null,
+    val animeId: Long = 0L,
+    val animeTitle: String = "",
+    val role: String = "Main",
+    val publicVisible: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FollowerEntry(
+    @DocumentId val id: String = "",
+    val followerUid: String = "",
+    val followerName: String = "",
+    val followerPhotoUrl: String? = null,
+    val followerLevel: Long = 0L,
+    val followerPrestige: Long = 0L,
+    val targetUid: String = "",
+    val publicVisible: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FollowingEntry(
+    @DocumentId val id: String = "",
+    val targetUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CommunityPost(
     @DocumentId val id: String = "",
     val uid: String = "",
     val authorName: String = "",
     val authorPhotoUrl: String? = null,
-    val authorLevel: Long = 1L,
-    val authorRankLabel: String = "Warrior III",
+    val authorLevel: Long = 0L,
+    val authorPrestige: Long = 0L,
+    val authorRankLabel: String = "Unranked",
     val authorVerified: Boolean = false,
-    val animeId: Long = 0L,
-    val animeTitle: String = "",
+    val type: String = "text", // "text" or "review"
+    val text: String = "",
+    val animeId: Long? = null,
+    val animeTitle: String? = null,
     val animeCoverUrl: String? = null,
-    val rating: Long = 8L,
-    val body: String = "",
+    val rating: Long? = null,
+    val likesCount: Long = 0L,
+    val commentsCount: Long = 0L,
     val publicVisible: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostLike(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostComment(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String? = null,
+    val authorLevel: Long = 0L,
+    val authorPrestige: Long = 0L,
+    val authorVerified: Boolean = false,
+    val text: String = "",
+    val publicVisible: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep
@@ -123,4 +197,14 @@ data class CatalogPick(
     val badgeNote: String = "",
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppConfig(
+    @DocumentId val id: String = "",
+    val latestVersion: String = "",
+    val notes: String = "",
+    val publishedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
