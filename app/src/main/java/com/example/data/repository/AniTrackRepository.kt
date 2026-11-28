@@ -261,6 +261,7 @@ class AniTrackRepository(
             val profile: UserProfile
             if (!snap.exists()) {
                 isNewUser = true
+                val initialRank = RankSystem.getRank(1).id
                 val createMap = mapOf(
                     "uid" to uid,
                     "displayName" to safeName,
@@ -273,8 +274,11 @@ class AniTrackRepository(
                     "animeCount" to 0L,
                     "episodes" to 0L,
                     "reviews" to 0L,
-                    "level" to 0L,
+                    "level" to 1L,
                     "prestige" to 0L,
+                    "rankVersion" to RankSystem.RANK_VERSION.toLong(),
+                    "lastNotifiedLevel" to 1L,
+                    "lastNotifiedRank" to initialRank,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
@@ -293,8 +297,11 @@ class AniTrackRepository(
                     animeCount = 0L,
                     episodes = 0L,
                     reviews = 0L,
-                    level = 0L,
-                    prestige = 0L
+                    level = 1L,
+                    prestige = 0L,
+                    rankVersion = RankSystem.RANK_VERSION.toLong(),
+                    lastNotifiedLevel = 1L,
+                    lastNotifiedRank = initialRank
                 )
             } else {
                 isNewUser = false
@@ -348,7 +355,7 @@ class AniTrackRepository(
         try {
             val lbRef = db.collection("leaderboard").document(profile.uid)
             val snap = lbRef.get().await()
-            val safeLevel = profile.level.coerceIn(0L, 100L)
+            val safeLevel = profile.level.coerceIn(1L, RankSystem.MAX_LEVEL.toLong())
             val safePrestige = profile.prestige.coerceIn(0L, 1000L)
             val rankLabel = RankSystem.getRank(safeLevel.toInt()).label.take(40)
             val isAdmin = isCurrentUserAdmin()
@@ -846,6 +853,32 @@ class AniTrackRepository(
         syncLeaderboardEntry(updatedProfile)
     }
 
+    suspend fun saveRankNotificationState(
+        rankVersion: Int,
+        lastNotifiedLevel: Int,
+        lastNotifiedRank: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "users/$uid"
+        return try {
+            val activeUid = requireUserId()
+            db.collection("users").document(activeUid).update(
+                mapOf(
+                    "rankVersion" to rankVersion.coerceIn(0, 1000).toLong(),
+                    "lastNotifiedLevel" to lastNotifiedLevel.coerceIn(0, RankSystem.MAX_LEVEL).toLong(),
+                    "lastNotifiedRank" to lastNotifiedRank.take(40),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- Favorite Characters ---
     suspend fun toggleFavoriteCharacter(
         character: AnimeCharacterItem,
@@ -909,7 +942,7 @@ class AniTrackRepository(
                     "followerUid" to activeUid,
                     "followerName" to myProfile.displayName.ifBlank { "Otaku" }.take(80),
                     "followerPhotoUrl" to sanitizeAvatarUrl(myProfile.photoUrl),
-                    "followerLevel" to myProfile.level.coerceIn(0L, 100L),
+                    "followerLevel" to myProfile.level.coerceIn(1L, RankSystem.MAX_LEVEL.toLong()),
                     "followerPrestige" to myProfile.prestige.coerceIn(0L, 1000L),
                     "targetUid" to targetUid,
                     "publicVisible" to true,
@@ -952,7 +985,7 @@ class AniTrackRepository(
             val trimmed = text.trim()
             require(trimmed.length in 1..2000) { "Post must be between 1 and 2000 characters." }
             val safeType = if (type == "review" && animeId != null && animeId >= 1) "review" else "text"
-            val safeLevel = profile.level.coerceIn(0L, 100L)
+            val safeLevel = profile.level.coerceIn(1L, RankSystem.MAX_LEVEL.toLong())
             val safePrestige = profile.prestige.coerceIn(0L, 1000L)
             val rankLabel = RankSystem.getRank(safeLevel.toInt()).label.take(40)
 
@@ -1072,7 +1105,7 @@ class AniTrackRepository(
                     "uid" to activeUid,
                     "authorName" to profile.displayName.ifBlank { "Otaku" }.take(80),
                     "authorPhotoUrl" to sanitizeAvatarUrl(profile.photoUrl),
-                    "authorLevel" to profile.level.coerceIn(0L, 100L),
+                    "authorLevel" to profile.level.coerceIn(1L, RankSystem.MAX_LEVEL.toLong()),
                     "authorPrestige" to profile.prestige.coerceIn(0L, 1000L),
                     "authorVerified" to if (isCurrentUserAdmin()) profile.verified else false,
                     "text" to trimmed,
@@ -1181,8 +1214,11 @@ class AniTrackRepository(
                         "animeCount" to 0L,
                         "episodes" to 0L,
                         "reviews" to 0L,
-                        "level" to 0L,
+                        "level" to 1L,
                         "prestige" to 0L,
+                        "rankVersion" to RankSystem.RANK_VERSION.toLong(),
+                        "lastNotifiedLevel" to 1L,
+                        "lastNotifiedRank" to RankSystem.getRank(1).id,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ).filterValues { it != null }

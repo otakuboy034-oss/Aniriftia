@@ -60,8 +60,11 @@ service cloud.firestore {
         data.animeCount is int && data.animeCount >= 0 && data.animeCount <= 100000 &&
         data.episodes is int && data.episodes >= 0 && data.episodes <= 1000000 &&
         data.reviews is int && data.reviews >= 0 && data.reviews <= 50000 &&
-        data.level is int && data.level >= 0 && data.level <= 100 &&
+        data.level is int && data.level >= 0 && data.level <= 1050 &&
         data.prestige is int && data.prestige >= 0 && data.prestige <= 1000 &&
+        (!('rankVersion' in data) || (data.rankVersion is int && data.rankVersion >= 0 && data.rankVersion <= 1000)) &&
+        (!('lastNotifiedLevel' in data) || (data.lastNotifiedLevel is int && data.lastNotifiedLevel >= 0 && data.lastNotifiedLevel <= 1050)) &&
+        (!('lastNotifiedRank' in data) || (data.lastNotifiedRank is string && data.lastNotifiedRank.size() <= 40)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -88,7 +91,7 @@ service cloud.firestore {
         (!('nameSet' in data) || data.nameSet is bool) &&
         (!('photoUrl' in data) || isValidAvatarUrl(data.photoUrl)) &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
-        data.level is int && data.level >= 0 && data.level <= 100 &&
+        data.level is int && data.level >= 0 && data.level <= 1050 &&
         data.prestige is int && data.prestige >= 0 && data.prestige <= 1000 &&
         data.rankLabel is string && data.rankLabel.size() >= 1 && data.rankLabel.size() <= 40 &&
         data.animeCount is int && data.animeCount >= 0 && data.animeCount <= 100000 &&
@@ -116,7 +119,7 @@ service cloud.firestore {
       return data.followerUid is string && data.followerUid.size() >= 1 && data.followerUid.size() <= 128 &&
         data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 80 &&
         (!('followerPhotoUrl' in data) || isValidAvatarUrl(data.followerPhotoUrl)) &&
-        data.followerLevel is int && data.followerLevel >= 0 && data.followerLevel <= 100 &&
+        data.followerLevel is int && data.followerLevel >= 0 && data.followerLevel <= 1050 &&
         data.followerPrestige is int && data.followerPrestige >= 0 && data.followerPrestige <= 1000 &&
         data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128 &&
         data.publicVisible is bool &&
@@ -127,7 +130,7 @@ service cloud.firestore {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
         (!('authorPhotoUrl' in data) || isValidAvatarUrl(data.authorPhotoUrl)) &&
-        data.authorLevel is int && data.authorLevel >= 0 && data.authorLevel <= 100 &&
+        data.authorLevel is int && data.authorLevel >= 0 && data.authorLevel <= 1050 &&
         data.authorPrestige is int && data.authorPrestige >= 0 && data.authorPrestige <= 1000 &&
         data.authorRankLabel is string && data.authorRankLabel.size() >= 1 && data.authorRankLabel.size() <= 40 &&
         data.authorVerified is bool &&
@@ -148,7 +151,7 @@ service cloud.firestore {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
         (!('authorPhotoUrl' in data) || isValidAvatarUrl(data.authorPhotoUrl)) &&
-        data.authorLevel is int && data.authorLevel >= 0 && data.authorLevel <= 100 &&
+        data.authorLevel is int && data.authorLevel >= 0 && data.authorLevel <= 1050 &&
         data.authorPrestige is int && data.authorPrestige >= 0 && data.authorPrestige <= 1000 &&
         data.authorVerified is bool &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
@@ -193,7 +196,7 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         !('email' in incoming()) &&
         incoming().keys().hasAll(['uid', 'displayName', 'role', 'banned', 'verified', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'role', 'banned', 'verified', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'role', 'banned', 'verified', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming()) &&
         (isAdmin() || (incoming().role == 'user' && incoming().banned == false && incoming().verified == false));
 
@@ -204,12 +207,12 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (!('email' in incoming()) || ('email' in existing() && incoming().email == existing().email)) &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'banned', 'verified', 'customTitle', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'banned', 'verified', 'customTitle', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'updatedAt'])) ||
           (isOwner(userId) &&
             incoming().role == existing().role &&
             incoming().banned == existing().banned &&
             incoming().verified == existing().verified &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId) && isAdmin();

@@ -3,10 +3,9 @@ package com.example.domain
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import com.example.R
-import kotlin.math.ceil
-import kotlin.math.pow
 
 data class RankTier(
+    val tier: Int,
     val id: String,
     val name: String,
     val minLevel: Int,
@@ -15,12 +14,14 @@ data class RankTier(
     @DrawableRes val drawableRes: Int?
 ) {
     val label: String get() = name
+    val isElite: Boolean get() = tier >= 20
+    val isOtakuGod: Boolean get() = tier == 22
 }
 
 data class LevelProgress(
     val level: Int,
     val percent: Float,
-    val nextLevel: Int,
+    val nextLevel: Int?,
     val nextAtAnime: Int,
     val remainingAnime: Int,
     val prestige: Int,
@@ -29,10 +30,14 @@ data class LevelProgress(
 
 object RankSystem {
     const val ADMIN_EMAIL = "lawlie147@gmail.com"
-    const val MAX_LEVEL = 100
-    const val MAX_ANIME = 10_000
+    const val MAX_LEVEL = 1050
+    const val MAX_ANIME = 10_500
+    const val ANIME_PER_LEVEL = 10
+    const val PRESTIGE_STEP = 1000
+    const val RANK_VERSION = 2
 
     val UNRANKED = RankTier(
+        tier = 0,
         id = "unranked",
         name = "Unranked",
         minLevel = 0,
@@ -42,95 +47,89 @@ object RankSystem {
     )
 
     val RANKS: List<RankTier> = listOf(
-        RankTier("newbie_1", "Newbie I", 1, 5, Color(0xFF9CA3AF), R.drawable.rank_newbie_1),
-        RankTier("newbie_2", "Newbie II", 6, 10, Color(0xFF9CA3AF), R.drawable.rank_newbie_2),
-        RankTier("casual_1", "Casual I", 11, 15, Color(0xFF60A5FA), R.drawable.rank_casual_1),
-        RankTier("casual_2", "Casual II", 16, 20, Color(0xFF60A5FA), R.drawable.rank_casual_2),
-        RankTier("regular_1", "Regular I", 21, 25, Color(0xFF34D399), R.drawable.rank_regular_1),
-        RankTier("regular_2", "Regular II", 26, 30, Color(0xFF34D399), R.drawable.rank_regular_2),
-        RankTier("seasonal", "Seasonal", 31, 40, Color(0xFF22D3EE), R.drawable.rank_seasonal),
-        RankTier("veteran", "Veteran", 41, 50, Color(0xFFA78BFA), R.drawable.rank_veteran),
-        RankTier("elite_otaku_1", "Elite Otaku I", 51, 55, Color(0xFFF472B6), R.drawable.rank_elite_otaku_1),
-        RankTier("elite_otaku_2", "Elite Otaku II", 56, 60, Color(0xFFFB7185), R.drawable.rank_elite_otaku_2),
-        RankTier("master", "Master", 61, 70, Color(0xFFFB923C), R.drawable.rank_master),
-        RankTier("grandmaster", "Grandmaster", 71, 80, Color(0xFFF59E0B), R.drawable.rank_grandmaster),
-        RankTier("legend", "Legend", 81, 90, Color(0xFFFBBF24), R.drawable.rank_legend),
-        RankTier("otaku_god", "Otaku God", 91, 100, Color(0xFFEF4444), R.drawable.rank_otaku_god)
+        RankTier(1, "newbie_1", "NEWBIE I", 1, 10, Color(0xFF9CA3AF), R.drawable.rank_01_newbie_1),
+        RankTier(2, "newbie_2", "NEWBIE II", 11, 20, Color(0xFF9CA3AF), R.drawable.rank_02_newbie_2),
+        RankTier(3, "casual_1", "CASUAL I", 21, 35, Color(0xFF60A5FA), R.drawable.rank_03_casual_1),
+        RankTier(4, "casual_2", "CASUAL II", 36, 50, Color(0xFF60A5FA), R.drawable.rank_04_casual_2),
+        RankTier(5, "regular_1", "REGULAR I", 51, 70, Color(0xFF34D399), R.drawable.rank_05_regular_1),
+        RankTier(6, "regular_2", "REGULAR II", 71, 90, Color(0xFF34D399), R.drawable.rank_06_regular_2),
+        RankTier(7, "seasonal_1", "SEASONAL I", 91, 115, Color(0xFF22D3EE), R.drawable.rank_07_seasonal_1),
+        RankTier(8, "seasonal_2", "SEASONAL II", 116, 140, Color(0xFF22D3EE), R.drawable.rank_08_seasonal_2),
+        RankTier(9, "veteran_1", "VETERAN I", 141, 170, Color(0xFFA78BFA), R.drawable.rank_09_veteran_1),
+        RankTier(10, "veteran_2", "VETERAN II", 171, 200, Color(0xFFA78BFA), R.drawable.rank_10_veteran_2),
+        RankTier(11, "elite_otaku_1", "ELITE OTAKU I", 201, 240, Color(0xFFF472B6), R.drawable.rank_11_elite_otaku_1),
+        RankTier(12, "elite_otaku_2", "ELITE OTAKU II", 241, 280, Color(0xFFF472B6), R.drawable.rank_12_elite_otaku_2),
+        RankTier(13, "master_1", "MASTER I", 281, 330, Color(0xFFFB923C), R.drawable.rank_13_master_1),
+        RankTier(14, "legend_1", "LEGEND I", 331, 380, Color(0xFFFBBF24), R.drawable.rank_14_legend_1),
+        RankTier(15, "master_2", "MASTER II", 381, 435, Color(0xFFFB923C), R.drawable.rank_15_master_2),
+        RankTier(16, "legend_2", "LEGEND II", 436, 490, Color(0xFFFBBF24), R.drawable.rank_16_legend_2),
+        RankTier(17, "grandmaster_1", "GRANDMASTER I", 491, 560, Color(0xFFF59E0B), R.drawable.rank_17_grandmaster_1),
+        RankTier(18, "mythic", "MYTHIC", 561, 640, Color(0xFF22D3EE), R.drawable.rank_18_mythic),
+        RankTier(19, "grandmaster_2", "GRANDMASTER II", 641, 730, Color(0xFFF59E0B), R.drawable.rank_19_grandmaster_2),
+        RankTier(20, "beyonder", "BEYONDER", 731, 830, Color(0xFFA855F7), R.drawable.rank_20_beyonder),
+        RankTier(21, "archon", "ARCHON", 831, 940, Color(0xFFEF4444), R.drawable.rank_21_archon),
+        RankTier(22, "otaku_god", "OTAKU GOD", 941, 1050, Color(0xFFFBBF24), R.drawable.rank_22_otaku_god)
     )
 
     fun countFor(level: Int): Int {
-        if (level <= 0) return 0
-        if (level <= 1) return 1
-        return ceil(1.0 + 9999.0 * ((level - 1) / 99.0).pow(2.0)).toInt()
+        if (level <= 1) return 0
+        if (level >= MAX_LEVEL) return MAX_ANIME
+        return (level - 1) * ANIME_PER_LEVEL
     }
 
     fun levelFrom(animeCount: Int): Int {
-        if (animeCount < 1) return 0
+        if (animeCount < 1) return 1
         if (animeCount >= MAX_ANIME) return MAX_LEVEL
-        for (l in MAX_LEVEL downTo 1) {
-            if (animeCount >= countFor(l)) return l
-        }
-        return 1
+        return minOf(MAX_LEVEL, (animeCount / ANIME_PER_LEVEL) + 1)
     }
 
     fun prestigeOf(animeCount: Int): Int {
         if (animeCount < MAX_ANIME) return 0
-        return (animeCount - MAX_ANIME) / 1000
+        return (animeCount - MAX_ANIME) / PRESTIGE_STEP
     }
 
     fun progress(animeCount: Int): LevelProgress {
         val safeAnime = animeCount.coerceAtLeast(0)
         val level = levelFrom(safeAnime)
         val prestige = prestigeOf(safeAnime)
-        if (level == 0) {
-            return LevelProgress(
-                level = 0,
-                percent = 0f,
-                nextLevel = 1,
-                nextAtAnime = 1,
-                remainingAnime = 1,
-                prestige = 0,
-                maxed = false
-            )
-        }
+
         if (level >= MAX_LEVEL) {
-            val prevTierBase = MAX_ANIME + prestige * 1000
-            val nextTierTarget = MAX_ANIME + (prestige + 1) * 1000
-            val pct = ((safeAnime - prevTierBase).toFloat() / 1000f).coerceIn(0f, 1f)
+            val over = (safeAnime - MAX_ANIME).coerceAtLeast(0)
+            val intoNext = over % PRESTIGE_STEP
             return LevelProgress(
                 level = MAX_LEVEL,
-                percent = pct,
-                nextLevel = MAX_LEVEL,
-                nextAtAnime = nextTierTarget,
-                remainingAnime = (nextTierTarget - safeAnime).coerceAtLeast(0),
+                percent = if (over == 0) 1f else (intoNext.toFloat() / PRESTIGE_STEP.toFloat()).coerceIn(0f, 1f),
+                nextLevel = null,
+                nextAtAnime = MAX_ANIME + (prestige + 1) * PRESTIGE_STEP,
+                remainingAnime = if (over == 0) 0 else PRESTIGE_STEP - intoNext,
                 prestige = prestige,
-                maxed = true
+                maxed = (over == 0)
             )
         }
-        val cur = countFor(level)
-        val nxt = countFor(level + 1)
-        val span = (nxt - cur).coerceAtLeast(1)
-        val pct = ((safeAnime - cur).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+
+        val curFloor = countFor(level)
+        val nextFloor = countFor(level + 1)
+        val span = (nextFloor - curFloor).coerceAtLeast(1)
+        val pct = ((safeAnime - curFloor).toFloat() / span.toFloat()).coerceIn(0f, 1f)
         return LevelProgress(
             level = level,
             percent = pct,
             nextLevel = level + 1,
-            nextAtAnime = nxt,
-            remainingAnime = (nxt - safeAnime).coerceAtLeast(0),
+            nextAtAnime = nextFloor,
+            remainingAnime = (nextFloor - safeAnime).coerceAtLeast(0),
             prestige = 0,
             maxed = false
         )
     }
 
     fun getRank(level: Int): RankTier {
-        if (level <= 0) return UNRANKED
+        if (level <= 0) return RANKS.first()
         val clamped = level.coerceIn(1, MAX_LEVEL)
         return RANKS.firstOrNull { clamped in it.minLevel..it.maxLevel } ?: RANKS.first()
     }
 
     fun nextRank(level: Int): RankTier? {
         val current = getRank(level)
-        if (current == UNRANKED) return RANKS.first()
         val idx = RANKS.indexOf(current)
         if (idx < 0 || idx >= RANKS.lastIndex) return null
         return RANKS[idx + 1]

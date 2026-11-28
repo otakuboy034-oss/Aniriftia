@@ -388,7 +388,7 @@ fun ProfileScreen(
                     }
                 }
 
-                // All 14 Rank Emblems Roadmap
+                // All 22 Rank Emblems Roadmap
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -401,7 +401,7 @@ fun ProfileScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Rank Emblem Progression (Lv 1–100 + Prestige)", style = MaterialTheme.typography.titleMedium)
+                            Text("Rank Emblem Progression (Lv 1–1050 + Prestige)", style = MaterialTheme.typography.titleMedium)
                             RankSystem.RANKS.forEach { tier ->
                                 val unlocked = level >= tier.minLevel
                                 val reqAnime = RankSystem.countFor(tier.minLevel)

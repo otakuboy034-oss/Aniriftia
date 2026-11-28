@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user profile (no email PII stored), role, unique usernameKey, bio, and Level 0-100 + Prestige progression.",
+      "description": "Authenticated user profile (no email PII stored), role, unique usernameKey, bio, and Level 1-1050 + Prestige progression.",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
@@ -18,8 +18,11 @@
         "animeCount": { "type": "integer" },
         "episodes": { "type": "integer" },
         "reviews": { "type": "integer" },
-        "level": { "type": "integer", "description": "Computed rank level from 0 to 100." },
-        "prestige": { "type": "integer", "description": "Prestige tier beyond 10,000 completed anime." },
+        "level": { "type": "integer", "description": "Computed rank level from 1 to 1050." },
+        "prestige": { "type": "integer", "description": "Prestige tier beyond 10,500 completed anime." },
+        "rankVersion": { "type": "integer", "description": "Rank system schema version for silent cross-device migration." },
+        "lastNotifiedLevel": { "type": "integer", "description": "Last level celebrated on client." },
+        "lastNotifiedRank": { "type": "string", "description": "Last rank ID celebrated on client." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

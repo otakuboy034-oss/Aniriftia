@@ -26,20 +26,78 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `rank system level 0 to 100 and prestige formula`() {
-        assertEquals(0, RankSystem.levelFrom(0))
-        assertEquals(RankSystem.UNRANKED, RankSystem.getRank(0))
-        assertNull(RankSystem.getRank(0).drawableRes)
+    fun `rank system level 1 to 1050 linear formula and all 22 ranks`() {
+        assertEquals(22, RankSystem.RANKS.size)
+        assertEquals(1050, RankSystem.MAX_LEVEL)
+        assertEquals(10_500, RankSystem.MAX_ANIME)
+        assertEquals(10, RankSystem.ANIME_PER_LEVEL)
+        assertEquals(2, RankSystem.RANK_VERSION)
 
-        assertEquals(1, RankSystem.levelFrom(1))
-        assertEquals("Newbie I", RankSystem.getRank(1).name)
-        assertNotNull(RankSystem.getRank(1).drawableRes)
+        val checkpoints = listOf(
+            0 to (1 to "NEWBIE I"),
+            100 to (11 to "NEWBIE II"),
+            200 to (21 to "CASUAL I"),
+            500 to (51 to "REGULAR I"),
+            1000 to (101 to "SEASONAL I"),
+            2000 to (201 to "ELITE OTAKU I"),
+            2500 to (251 to "ELITE OTAKU II"),
+            3000 to (301 to "MASTER I"),
+            4000 to (401 to "MASTER II"),
+            5000 to (501 to "GRANDMASTER I"),
+            6000 to (601 to "MYTHIC"),
+            7000 to (701 to "GRANDMASTER II"),
+            8000 to (801 to "BEYONDER"),
+            9000 to (901 to "ARCHON"),
+            10000 to (1001 to "OTAKU GOD"),
+            10490 to (1050 to "OTAKU GOD"),
+            10500 to (1050 to "OTAKU GOD"),
+            11500 to (1050 to "OTAKU GOD")
+        )
 
-        assertEquals("Otaku God", RankSystem.getRank(100).name)
-        assertEquals(100, RankSystem.levelFrom(10_000))
-        assertEquals(0, RankSystem.prestigeOf(10_000))
-        assertEquals(1, RankSystem.prestigeOf(11_000))
-        assertEquals(14, RankSystem.RANKS.size)
+        checkpoints.forEach { (anime, expected) ->
+            val (expectedLvl, expectedRank) = expected
+            val actualLvl = RankSystem.levelFrom(anime)
+            val actualRank = RankSystem.getRank(actualLvl)
+            assertEquals("Level mismatch for $anime anime", expectedLvl, actualLvl)
+            assertEquals("Rank mismatch for $anime anime", expectedRank, actualRank.name)
+            assertNotNull("Drawable missing for $expectedRank", actualRank.drawableRes)
+        }
+
+        // countFor checks
+        assertEquals(0, RankSystem.countFor(1))
+        assertEquals(10, RankSystem.countFor(2))
+        assertEquals(10_480, RankSystem.countFor(1049))
+        assertEquals(10_500, RankSystem.countFor(1050))
+
+        // Prestige checks
+        assertEquals(0, RankSystem.prestigeOf(10_500))
+        assertEquals(1, RankSystem.prestigeOf(11_500))
+        assertEquals(2, RankSystem.prestigeOf(12_500))
+
+        // Progress checks
+        val pStart = RankSystem.progress(0)
+        assertEquals(1, pStart.level)
+        assertEquals(2, pStart.nextLevel)
+        assertEquals(10, pStart.remainingAnime)
+        assertFalse(pStart.maxed)
+
+        val pMid = RankSystem.progress(5)
+        assertEquals(1, pMid.level)
+        assertEquals(0.5f, pMid.percent, 0.001f)
+
+        val pMax = RankSystem.progress(10_500)
+        assertEquals(1050, pMax.level)
+        assertNull(pMax.nextLevel)
+        assertTrue(pMax.maxed)
+        assertEquals(1f, pMax.percent, 0.001f)
+        assertEquals(0, pMax.remainingAnime)
+
+        val pPrestige = RankSystem.progress(11_750)
+        assertEquals(1050, pPrestige.level)
+        assertEquals(1, pPrestige.prestige)
+        assertFalse(pPrestige.maxed)
+        assertEquals(0.25f, pPrestige.percent, 0.001f)
+        assertEquals(750, pPrestige.remainingAnime)
     }
 
     @Test

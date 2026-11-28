@@ -171,7 +171,8 @@ class AniTrackViewModel(
     private val _isUpdatingPhoto = MutableStateFlow(false)
     val isUpdatingPhoto: StateFlow<Boolean> = _isUpdatingPhoto.asStateFlow()
 
-    private var lastObservedLevel: Int? = null
+    private var lastHandledRankStateKey: String? = null
+    private var rankStateWriteInFlight = false
     private var welcomeShownForSession = false
 
     init {
@@ -218,34 +219,66 @@ class AniTrackViewModel(
         }
     }
 
+    private fun persistRankNotificationSilently(lvl: Int, rankId: String) {
+        if (rankStateWriteInFlight) return
+        rankStateWriteInFlight = true
+        viewModelScope.launch {
+            try {
+                repository.saveRankNotificationState(
+                    rankVersion = RankSystem.RANK_VERSION,
+                    lastNotifiedLevel = lvl,
+                    lastNotifiedRank = rankId
+                )
+            } finally {
+                rankStateWriteInFlight = false
+            }
+        }
+        rankPrefs?.edit()
+            ?.putString("rank_id_$currentUserId", rankId)
+            ?.putInt("rank_level_$currentUserId", lvl)
+            ?.apply()
+    }
+
     private fun checkRankAndLevel(profile: UserProfile) {
         val lvl = RankSystem.levelFrom(profile.animeCount.toInt())
         val newRank = RankSystem.getRank(lvl)
 
-        val prefRankKey = "rank_id_$currentUserId"
-        val prefLevelKey = "rank_level_$currentUserId"
-        val prevRankId = rankPrefs?.getString(prefRankKey, null)
-        val prevRankLevel = rankPrefs?.getInt(prefLevelKey, 0) ?: 0
+        val stateKey = "${profile.uid}|v${profile.rankVersion}|L${profile.lastNotifiedLevel}|R${profile.lastNotifiedRank}|c${profile.animeCount}"
+        if (stateKey == lastHandledRankStateKey) return
 
-        rankPrefs?.edit()
-            ?.putString(prefRankKey, newRank.id)
-            ?.putInt(prefLevelKey, lvl)
-            ?.apply()
+        // Silent cross-device migration from v1 (Lv 1-100) to v2 (Lv 1-1050)
+        if (profile.rankVersion.toInt() != RankSystem.RANK_VERSION || profile.lastNotifiedLevel <= 0L) {
+            lastHandledRankStateKey = stateKey
+            persistRankNotificationSilently(lvl, newRank.id)
+            return
+        }
 
-        if (prevRankId != null && prevRankId != newRank.id) {
-            _rankChangeEvent.value = RankChangeEvent(fromLevel = prevRankLevel, toLevel = lvl)
-        } else if (lastObservedLevel != null && lvl > lastObservedLevel!! &&
-            RankSystem.getRank(lastObservedLevel!!).id == newRank.id
-        ) {
-            viewModelScope.launch {
-                _levelUpEvent.value = lvl
-                delay(2300)
-                if (_levelUpEvent.value == lvl) {
-                    _levelUpEvent.value = null
+        val prevLevel = profile.lastNotifiedLevel.toInt().coerceIn(1, RankSystem.MAX_LEVEL)
+        val prevRank = if (profile.lastNotifiedRank.isNotBlank()) {
+            RankSystem.RANKS.firstOrNull { it.id == profile.lastNotifiedRank } ?: RankSystem.getRank(prevLevel)
+        } else {
+            RankSystem.getRank(prevLevel)
+        }
+
+        lastHandledRankStateKey = stateKey
+
+        if (lvl > prevLevel || newRank.tier > prevRank.tier) {
+            persistRankNotificationSilently(lvl, newRank.id)
+            if (newRank.id != prevRank.id) {
+                _rankChangeEvent.value = RankChangeEvent(fromLevel = prevLevel, toLevel = lvl)
+            } else {
+                viewModelScope.launch {
+                    _levelUpEvent.value = lvl
+                    delay(2300)
+                    if (_levelUpEvent.value == lvl) {
+                        _levelUpEvent.value = null
+                    }
                 }
             }
+        } else if (lvl < prevLevel || newRank.id != prevRank.id) {
+            // Keep persisted baseline in sync if user removes a completed anime
+            persistRankNotificationSilently(lvl, newRank.id)
         }
-        lastObservedLevel = lvl
     }
 
     fun dismissWelcome() {

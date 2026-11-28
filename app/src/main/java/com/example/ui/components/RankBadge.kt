@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Shield
@@ -26,12 +35,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,12 +93,89 @@ fun RankBadge(
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    val rank = RankSystem.getRank(level)
+    val safeLevel = level.coerceIn(1, RankSystem.MAX_LEVEL)
+    val rank = RankSystem.getRank(safeLevel)
     val accent = rank.accentColor
     val horizontalPad = if (compact) 8.dp else 11.dp
     val verticalPad = if (compact) 4.dp else 6.dp
     val emblemSize = if (compact) 20.dp else 26.dp
     val fontSize = if (compact) 10.5.sp else 12.sp
+    val maxPillWidth = if (compact) 185.dp else 235.dp
+
+    val pulseAlpha: Float
+    val shimmerOffset: Float
+    if (rank.isElite) {
+        val transition = rememberInfiniteTransition(label = "eliteBadgeFX")
+        val animatedPulse by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "elitePulse"
+        )
+        val animatedShimmer by transition.animateFloat(
+            initialValue = -120f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "otakuGodShimmer"
+        )
+        pulseAlpha = animatedPulse
+        shimmerOffset = animatedShimmer
+    } else {
+        pulseAlpha = 0.5f
+        shimmerOffset = 0f
+    }
+
+    val backgroundBrush = if (rank.isOtakuGod) {
+        Brush.linearGradient(
+            colors = listOf(
+                MythicGold.copy(alpha = 0.24f),
+                AccentPink.copy(alpha = 0.22f),
+                MythicGold.copy(alpha = 0.34f)
+            ),
+            start = Offset(shimmerOffset, 0f),
+            end = Offset(shimmerOffset + 140f, 80f)
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(
+                accent.copy(alpha = if (rank.isElite) 0.26f else 0.22f),
+                accent.copy(alpha = 0.08f)
+            )
+        )
+    }
+
+    val borderBrush = if (rank.isOtakuGod) {
+        Brush.linearGradient(
+            colors = listOf(
+                MythicGold.copy(alpha = pulseAlpha),
+                AccentPink.copy(alpha = 0.85f),
+                MythicGold.copy(alpha = pulseAlpha)
+            ),
+            start = Offset(shimmerOffset, 0f),
+            end = Offset(shimmerOffset + 160f, 40f)
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(accent.copy(alpha = pulseAlpha), accent.copy(alpha = pulseAlpha))
+        )
+    }
+
+    val auraModifier = if (rank.isElite) {
+        Modifier.shadow(
+            elevation = if (rank.isOtakuGod) 8.dp else 5.dp,
+            shape = RoundedCornerShape(999.dp),
+            ambientColor = accent,
+            spotColor = accent
+        )
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = modifier,
@@ -94,32 +183,26 @@ fun RankBadge(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
-            modifier = Modifier
+            modifier = auraModifier
+                .widthIn(max = maxPillWidth)
                 .clip(RoundedCornerShape(999.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.08f))
-                    )
-                )
-                .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                .background(backgroundBrush)
+                .border(1.dp, borderBrush, RoundedCornerShape(999.dp))
                 .padding(horizontal = horizontalPad, vertical = verticalPad)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                RankEmblemIcon(level = level, size = emblemSize)
+                RankEmblemIcon(level = safeLevel, size = emblemSize)
                 Text(
-                    text = if (compact) {
-                        if (level == 0) "UNRANKED" else "${rank.name.uppercase()} • LV.$level"
-                    } else {
-                        if (level == 0) "UNRANKED • LV.0" else "${rank.name.uppercase()} • LV.$level"
-                    },
+                    text = "${rank.name.uppercase()} • LV.$safeLevel",
                     color = accent,
                     fontSize = fontSize,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.4.sp,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -129,7 +212,9 @@ fun RankBadge(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(
-                        Brush.linearGradient(listOf(MythicGold.copy(alpha = 0.25f), AccentPink.copy(alpha = 0.2f)))
+                        Brush.linearGradient(
+                            listOf(MythicGold.copy(alpha = 0.25f), AccentPink.copy(alpha = 0.2f))
+                        )
                     )
                     .border(1.dp, MythicGold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -159,24 +244,24 @@ fun RankProgressCard(
     val nextTier = RankSystem.nextRank(progress.level)
     val accent = rank.accentColor
 
-    val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+    val animatedProgress by animateFloatAsState(
         targetValue = progress.percent,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 850),
+        animationSpec = tween(durationMillis = 850),
         label = "rankProgressFill"
     )
-    val animatedAnime by androidx.compose.animation.core.animateIntAsState(
+    val animatedAnime by animateIntAsState(
         targetValue = animeCount,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 800),
+        animationSpec = tween(durationMillis = 800),
         label = "animeCountAnim"
     )
-    val animatedEpisodes by androidx.compose.animation.core.animateIntAsState(
+    val animatedEpisodes by animateIntAsState(
         targetValue = episodes,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 800),
+        animationSpec = tween(durationMillis = 800),
         label = "episodesCountAnim"
     )
-    val animatedReviews by androidx.compose.animation.core.animateIntAsState(
+    val animatedReviews by animateIntAsState(
         targetValue = reviews,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 800),
+        animationSpec = tween(durationMillis = 800),
         label = "reviewsCountAnim"
     )
 
@@ -194,7 +279,10 @@ fun RankProgressCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     RankEmblemIcon(level = progress.level, size = 56.dp)
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -202,7 +290,9 @@ fun RankProgressCard(
                             text = rank.name.uppercase(),
                             style = MaterialTheme.typography.titleMedium,
                             color = accent,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Level ${progress.level} / ${RankSystem.MAX_LEVEL}" +
@@ -220,10 +310,14 @@ fun RankProgressCard(
             Spacer(Modifier.height(14.dp))
 
             val hintText = when {
-                progress.level == 0 -> "Complete 1 anime to reach Level 1 (Newbie I)!"
-                progress.maxed -> "${progress.remainingAnime} more completed anime for Prestige ${progress.prestige + 1}"
-                else -> "${progress.remainingAnime} more completed anime for Level ${progress.nextLevel}" +
-                    (nextTier?.let { " • Next tier: ${it.name}" } ?: "")
+                progress.maxed -> "MAX LEVEL — Otaku God"
+                progress.level >= RankSystem.MAX_LEVEL && progress.prestige > 0 ->
+                    "PRESTIGE ${progress.prestige} • ${progress.remainingAnime} more anime for Prestige ${progress.prestige + 1}"
+                progress.level >= RankSystem.MAX_LEVEL ->
+                    "${progress.remainingAnime} more completed anime for Prestige 1"
+                else ->
+                    "${progress.remainingAnime} more completed anime for Level ${progress.nextLevel}" +
+                        (nextTier?.let { " • Next tier: ${it.name}" } ?: "")
             }
 
             Row(

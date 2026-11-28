@@ -173,7 +173,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Track episodes, favorite characters, climb Lv 1–100 + Prestige ranks with custom emblems, and share reviews in the live feed.",
+                    text = "Track episodes, favorite characters, climb Lv 1–1050 + Prestige ranks with custom emblems, and share reviews in the live feed.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -185,19 +185,19 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    RankBadge(level = 3, compact = true)
-                    RankBadge(level = 35, compact = true)
-                    RankBadge(level = 55, compact = true)
-                    RankBadge(level = 75, compact = true)
-                    RankBadge(level = 99, prestige = 1, compact = true)
+                    RankBadge(level = 5, compact = true)
+                    RankBadge(level = 100, compact = true)
+                    RankBadge(level = 250, compact = true)
+                    RankBadge(level = 600, compact = true)
+                    RankBadge(level = 1050, prestige = 1, compact = true)
                 }
 
                 Spacer(Modifier.height(20.dp))
 
                 FeatureHighlightRow(
                     icon = Icons.Rounded.Leaderboard,
-                    title = "14 Custom Rank Emblems (Lv 1–100)",
-                    subtitle = "From Newbie I to Otaku God + Prestige tiers beyond 10,000 anime"
+                    title = "22 Custom Rank Emblems (Lv 1–1050)",
+                    subtitle = "From Newbie I to Otaku God + Prestige tiers beyond 10,500 anime"
                 )
                 Spacer(Modifier.height(10.dp))
                 FeatureHighlightRow(

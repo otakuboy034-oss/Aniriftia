@@ -102,24 +102,27 @@ test("User profile: created without email PII, supports usernameKey & nameSet, a
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").get());
 
-  // Valid bio, usernameKey, nameSet, and prestige update
+  // Valid bio, usernameKey, nameSet, level 1050, rankVersion=2, and prestige update
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       displayName: "Alice Chan",
       usernameKey: "alice_chan",
       nameSet: true,
-      bio: "Watched 10,000 anime!",
-      animeCount: 10000,
-      level: 100,
-      prestige: 0,
+      bio: "Watched 11,500 anime!",
+      animeCount: 11500,
+      level: 1050,
+      prestige: 1,
+      rankVersion: 2,
+      lastNotifiedLevel: 1050,
+      lastNotifiedRank: "otaku_god",
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Reject level > 100 or role escalation
+  // Reject level > 1050 or role escalation
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      level: 101,
+      level: 1051,
       updatedAt: new Date(Date.now() - 400),
     })
   );

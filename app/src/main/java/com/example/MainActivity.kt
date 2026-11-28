@@ -220,7 +220,7 @@ private fun AniTrackMainShell(currentUserId: String) {
     }
 
     val activeProfile = (profileState as? UiState.Success)?.data
-    val activeLevel = (activeProfile?.level ?: 0L).toInt().coerceIn(0, 100)
+    val activeLevel = (activeProfile?.level ?: 1L).toInt().coerceIn(1, com.example.domain.RankSystem.MAX_LEVEL)
     val activePrestige = (activeProfile?.prestige ?: 0L).toInt().coerceAtLeast(0)
     val fallbackProfile = activeProfile ?: UserProfile(
         id = currentUserId,
