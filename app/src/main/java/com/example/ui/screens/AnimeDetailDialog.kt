@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
@@ -68,6 +69,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -90,7 +93,9 @@ import com.example.data.model.WatchlistEntry
 import com.example.data.model.formatRating1
 import com.example.data.network.AniListMedia
 import com.example.data.network.AnimeCharacterItem
+import com.example.data.network.RelatedAnimeItem
 import com.example.data.network.StreamingLink
+import com.example.domain.AnimeEpisodeUtils
 import com.example.ui.components.PostCard
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.AccentPink
@@ -112,11 +117,15 @@ fun AnimeDetailDialog(
     reviewsFlow: Flow<List<CommunityPost>>,
     favoriteCharIds: Set<Int>,
     isFavAnime: Boolean,
+    canNavigateBack: Boolean = false,
     currentUserId: String,
     isAdmin: Boolean,
     observePostLiked: (String) -> Flow<Boolean>,
     observePostComments: (String) -> Flow<List<PostComment>>,
     onDismiss: () -> Unit,
+    onNavigateBack: () -> Unit = {},
+    onOpenRelatedAnime: (RelatedAnimeItem) -> Unit = {},
+    onBlockedEpisodeTap: () -> Unit = {},
     onSaveWatchlist: (WatchStatus, Int, Int) -> Unit,
     onRemoveWatchlist: (Int) -> Unit,
     onToggleFavoriteAnime: () -> Unit,
@@ -174,14 +183,19 @@ fun AnimeDetailDialog(
     }
 
     val totalEps = media.episodes ?: 0
-    val maxEps = if (totalEps > 0) totalEps else 500
-    val episodeGridCount = (media.episodes ?: 24).coerceIn(1, 60)
+    val airedEps = media.airedEpisodes
+    val epLabel = AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, airedEps)
+    val openEpisodeLimit = AnimeEpisodeUtils.openEpisodeLimit(media.episodes, airedEps, media.status)
+    val episodeGridCount = AnimeEpisodeUtils.episodeGridTotal(media.episodes, airedEps)
+    val isNotAiredYet = media.status == "NOT_YET_RELEASED" && totalEps <= 0
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        BackHandler(onBack = onDismiss)
+        BackHandler {
+            if (canNavigateBack) onNavigateBack() else onDismiss()
+        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -215,11 +229,28 @@ fun AnimeDetailDialog(
                                 )
                             )
                     )
+                    if (canNavigateBack) {
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .background(CosmicBg.copy(alpha = 0.65f), CircleShape)
+                                .testTag("detail_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to previous season",
+                                tint = Color.White
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
+                            .background(CosmicBg.copy(alpha = 0.65f), CircleShape)
                             .testTag("close_detail_dialog")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
@@ -253,7 +284,7 @@ fun AnimeDetailDialog(
                             Text(
                                 text = buildString {
                                     append(media.format ?: "TV")
-                                    media.episodes?.let { append(" • $it eps") }
+                                    append(" • $epLabel ep")
                                     media.seasonYear?.let { append(" • $it") }
                                     if (media.studiosList.isNotEmpty()) append(" • ${media.studiosList.first()}")
                                 },
@@ -284,6 +315,70 @@ fun AnimeDetailDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    if (media.relations.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("detail_relations_section")
+                        ) {
+                            Text(
+                                text = "Related Seasons",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AccentViolet,
+                                fontWeight = FontWeight.Bold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(media.relations, key = { it.malId }) { rel ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onOpenRelatedAnime(rel) }
+                                            .testTag("rel_card_${rel.malId}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AsyncImage(
+                                                model = rel.coverUrl,
+                                                contentDescription = rel.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .width(36.dp)
+                                                    .height(50.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Column(modifier = Modifier.width(134.dp)) {
+                                                Text(
+                                                    text = AnimeEpisodeUtils.formatRelationType(rel.relationType).uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    color = AccentViolet,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = rel.title,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -478,7 +573,13 @@ fun AnimeDetailDialog(
                                             dirtyProgress = true
                                             selectedStatus = st
                                             if (st == WatchStatus.COMPLETED && totalEps > 0) {
-                                                episodesWatched = totalEps
+                                                if (openEpisodeLimit >= totalEps) {
+                                                    episodesWatched = totalEps
+                                                } else if (openEpisodeLimit > 0) {
+                                                    episodesWatched = openEpisodeLimit
+                                                } else {
+                                                    episodesWatched = 0
+                                                }
                                             }
                                         },
                                         label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
@@ -496,9 +597,10 @@ fun AnimeDetailDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Episodes: $episodesWatched / ${media.episodes ?: "?"}",
+                                    text = "Episodes: $episodesWatched / $epLabel",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("detail_ep_count")
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
@@ -518,9 +620,11 @@ fun AnimeDetailDialog(
                                     }
                                     IconButton(
                                         onClick = {
-                                            if (episodesWatched < maxEps) {
+                                            val nextEp = episodesWatched + 1
+                                            if (AnimeEpisodeUtils.isUnairedBlocked(nextEp, airedEps, media.status) || nextEp > openEpisodeLimit) {
+                                                onBlockedEpisodeTap()
+                                            } else {
                                                 dirtyProgress = true
-                                                val nextEp = episodesWatched + 1
                                                 episodesWatched = nextEp
                                                 if (totalEps > 0 && nextEp >= totalEps) {
                                                     selectedStatus = WatchStatus.COMPLETED
@@ -536,45 +640,71 @@ fun AnimeDetailDialog(
                                 }
                             }
 
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                (1..episodeGridCount).forEach { epNum ->
-                                    val watched = epNum <= episodesWatched
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (watched) AccentViolet.copy(alpha = 0.28f)
-                                                else MaterialTheme.colorScheme.surface
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (watched) AccentViolet else MaterialTheme.colorScheme.outline,
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable {
-                                                dirtyProgress = true
-                                                val nextEp = if (episodesWatched == epNum) epNum - 1 else epNum
-                                                episodesWatched = nextEp
-                                                if (totalEps > 0 && nextEp >= totalEps) {
-                                                    selectedStatus = WatchStatus.COMPLETED
-                                                } else if (selectedStatus == WatchStatus.COMPLETED && (totalEps <= 0 || nextEp < totalEps)) {
-                                                    selectedStatus = WatchStatus.WATCHING
-                                                } else if (nextEp > 0 && selectedStatus == WatchStatus.PLANNING) {
-                                                    selectedStatus = WatchStatus.WATCHING
+                            if (isNotAiredYet) {
+                                Text(
+                                    text = "Not aired yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("detail_not_aired_msg")
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.testTag("detail_ep_grid")
+                                ) {
+                                    (1..episodeGridCount).forEach { epNum ->
+                                        val watched = epNum <= episodesWatched
+                                        val locked = epNum > openEpisodeLimit ||
+                                            AnimeEpisodeUtils.isUnairedBlocked(epNum, airedEps, media.status)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier
+                                                .width(44.dp)
+                                                .height(42.dp)
+                                                .alpha(if (locked) 0.4f else 1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    if (watched) AccentViolet.copy(alpha = 0.28f)
+                                                    else MaterialTheme.colorScheme.surface
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (watched) AccentViolet else MaterialTheme.colorScheme.outline,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable(enabled = !locked) {
+                                                    dirtyProgress = true
+                                                    val nextEp = if (episodesWatched == epNum) epNum - 1 else epNum
+                                                    episodesWatched = nextEp
+                                                    if (totalEps > 0 && nextEp >= totalEps) {
+                                                        selectedStatus = WatchStatus.COMPLETED
+                                                    } else if (selectedStatus == WatchStatus.COMPLETED && (totalEps <= 0 || nextEp < totalEps)) {
+                                                        selectedStatus = WatchStatus.WATCHING
+                                                    } else if (nextEp > 0 && selectedStatus == WatchStatus.PLANNING) {
+                                                        selectedStatus = WatchStatus.WATCHING
+                                                    }
                                                 }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = epNum.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (watched) AccentViolet else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = if (watched) FontWeight.Bold else FontWeight.Normal
-                                        )
+                                                .testTag("ep_btn_$epNum")
+                                        ) {
+                                            Text(
+                                                text = epNum.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (watched) AccentViolet else MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = when {
+                                                    watched -> "✓"
+                                                    locked -> "Soon"
+                                                    else -> "Play"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 9.sp,
+                                                color = if (watched) AccentViolet else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }

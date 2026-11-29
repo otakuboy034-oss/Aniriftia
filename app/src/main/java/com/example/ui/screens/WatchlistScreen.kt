@@ -58,6 +58,7 @@ import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
 import com.example.data.network.AniListTitle
+import com.example.domain.AnimeEpisodeUtils
 import com.example.domain.ProfileAnalytics
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CrimsonDanger
@@ -69,6 +70,7 @@ import com.example.ui.viewmodel.WatchlistPageUiState
 fun WatchlistScreen(
     watchlistPageState: WatchlistPageUiState,
     statusCnt: Map<String, Long>,
+    catalogMetadataById: Map<Int, AniListMedia> = emptyMap(),
     onSelectFilter: (WatchStatus?) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
@@ -182,11 +184,13 @@ fun WatchlistScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(watchlistPageState.items, key = { it.animeId }) { entry ->
+                        val liveMedia = catalogMetadataById[entry.animeId.toInt()]
                         WatchlistCard(
                             entry = entry,
+                            liveMedia = liveMedia,
                             onClick = {
                                 onAnimeClick(
-                                    AniListMedia(
+                                    liveMedia ?: AniListMedia(
                                         id = entry.animeId.toInt(),
                                         title = AniListTitle(english = entry.title),
                                         coverImage = AniListCoverImage(
@@ -245,12 +249,24 @@ fun WatchlistScreen(
 @Composable
 private fun WatchlistCard(
     entry: WatchlistEntry,
+    liveMedia: AniListMedia?,
     onClick: () -> Unit,
     onIncrementEpisode: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val progress = if (entry.totalEpisodes > 0) {
-        (entry.episodesWatched.toFloat() / entry.totalEpisodes.toFloat()).coerceIn(0f, 1f)
+    val total = entry.totalEpisodes.toInt().takeIf { it > 0 } ?: (liveMedia?.episodes ?: 0)
+    val aired = liveMedia?.airedEpisodes ?: 0
+    val watched = entry.episodesWatched.toInt()
+    val done = total > 0 && watched >= total
+    val waitingNext = !done && AnimeEpisodeUtils.isUnairedBlocked(
+        targetEpisode = watched + 1,
+        airedEpisodes = aired,
+        status = liveMedia?.status
+    )
+    val progress = if (total > 0) {
+        (watched.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    } else if (aired > 0) {
+        (watched.toFloat() / aired.toFloat()).coerceIn(0f, 1f)
     } else 0.5f
 
     Surface(
@@ -326,7 +342,7 @@ private fun WatchlistCard(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "${entry.episodesWatched} / ${if (entry.totalEpisodes > 0) entry.totalEpisodes else "?"} episodes",
+                    text = "$watched / ${AnimeEpisodeUtils.formatEpisodeLabel(total.takeIf { it > 0 }, aired)} episodes",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -346,6 +362,7 @@ private fun WatchlistCard(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 FilledTonalIconButton(
                     onClick = onIncrementEpisode,
+                    enabled = !done && !waitingNext,
                     modifier = Modifier.testTag("quick_add_ep_${entry.animeId}")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Watch +1 episode", tint = AccentViolet)

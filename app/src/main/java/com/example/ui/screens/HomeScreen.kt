@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -34,11 +36,11 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,16 +51,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.R
 import com.example.data.model.AdminNotice
 import com.example.data.model.AppConfig
 import com.example.data.model.CatalogPick
@@ -68,15 +67,20 @@ import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
 import com.example.data.network.AniListTitle
+import com.example.data.network.JikanGenres
+import com.example.domain.AnimeEpisodeUtils
+import com.example.ui.components.HeroSlideItem
+import com.example.ui.components.HomeHeroCarousel
 import com.example.ui.components.RankProgressCard
+import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CosmicBg
 import com.example.ui.theme.MythicGold
 import com.example.ui.theme.NeonCyan
+import com.example.ui.viewmodel.RecommendedGenreRow
 import com.example.ui.viewmodel.UiState
-import java.util.Calendar
 
 private data class OfficialChannel(
     val name: String,
@@ -99,6 +103,8 @@ fun HomeScreen(
     topRatedState: UiState<List<AniListMedia>>,
     upcomingState: UiState<List<AniListMedia>>,
     continueWatchingState: UiState<List<WatchlistEntry>>,
+    recommendedGenreState: RecommendedGenreRow?,
+    catalogMetadataById: Map<Int, AniListMedia>,
     statusByAnimeId: Map<String, String>,
     noticesState: UiState<List<AdminNotice>>,
     catalogPicksState: UiState<List<CatalogPick>>,
@@ -106,17 +112,30 @@ fun HomeScreen(
     onAnimeClick: (AniListMedia) -> Unit,
     onIncrementEpisode: (WatchlistEntry) -> Unit,
     onRetryCatalog: () -> Unit,
+    onQuickGenreClick: (Int) -> Unit,
+    onBrowseAllClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     fun openUrl(url: String) {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
     }
 
     val topList = (topRatedState as? UiState.Success)?.data.orEmpty()
     val airingList = (airingState as? UiState.Success)?.data.orEmpty()
-    val dayIndex = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH) % 10 }
-    val featured = topList.getOrNull(dayIndex) ?: topList.firstOrNull() ?: airingList.firstOrNull()
+    val popularList = (popularState as? UiState.Success)?.data.orEmpty()
+
+    val heroSlides = remember(topList, airingList, popularList) {
+        val candidates = buildList {
+            topList.take(3).forEach { add(HeroSlideItem(it, "⭐ Top rated")) }
+            airingList.take(3).forEach { add(HeroSlideItem(it, "📡 Airing now")) }
+            popularList.take(3).forEach { add(HeroSlideItem(it, "🔥 Popular")) }
+        }
+        val seen = HashSet<Int>()
+        candidates.filter { seen.add(it.media.id) }.take(6)
+    }
 
     val watchingList = (continueWatchingState as? UiState.Success)?.data
         ?.filter { it.watchStatus == WatchStatus.WATCHING }
@@ -130,101 +149,25 @@ fun HomeScreen(
     )
     val allRowsError = catalogRows.all { it.second is UiState.Error }
     val allRowsLoading = catalogRows.all { it.second is UiState.Loading }
+    val quickGenres = remember { JikanGenres.ALL.drop(1) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Daily Rotating Featured Anime Hero Banner
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .border(
-                        1.dp,
-                        Brush.horizontalGradient(listOf(AccentViolet.copy(alpha = 0.55f), AccentPink.copy(alpha = 0.55f))),
-                        RoundedCornerShape(22.dp)
-                    )
-                    .clickable(enabled = featured != null) { featured?.let(onAnimeClick) }
-                    .testTag("home_hero_card")
-            ) {
-                if (featured != null) {
-                    AsyncImage(
-                        model = featured.bannerImage ?: featured.coverImage?.extraLarge ?: featured.coverImage?.large,
-                        contentDescription = featured.displayTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_hero_banner),
-                        contentDescription = "Aniriftia featured anime banner",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.15f), CosmicBg.copy(alpha = 0.94f))
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(16.dp)
-                ) {
-                    Surface(
-                        color = AccentViolet.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = if (featured != null) "TODAY'S FEATURED" else "ANIRIFTIA SOCIAL",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AccentViolet,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = featured?.displayTitle ?: "Track Anime, Climb Ranks & Connect",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (featured != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            featured.averageScore?.let { sc ->
-                                Text(
-                                    text = "★ ${String.format("%.1f", sc / 10.0)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MythicGold
-                                )
-                            }
-                            Text(
-                                text = featured.genres.take(3).joinToString(" • "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
+        // 6-Slide Auto Hero Carousel (with Ken Burns zoom & Swipe)
+        item(key = "home_hero_carousel") {
+            HomeHeroCarousel(
+                slides = heroSlides,
+                onAnimeClick = onAnimeClick,
+                onBrowseAllClick = onBrowseAllClick
+            )
         }
 
         // Latest App Version Banner from Admin
         if (appConfig != null && appConfig.latestVersion.isNotBlank()) {
-            item {
+            item(key = "home_app_config") {
                 Surface(
                     color = AccentViolet.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(16.dp),
@@ -263,7 +206,7 @@ fun HomeScreen(
         // Active Admin Notices
         if (noticesState is UiState.Success && noticesState.data.isNotEmpty()) {
             val latest = noticesState.data.first()
-            item {
+            item(key = "home_admin_notice") {
                 Surface(
                     color = AccentPink.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(16.dp),
@@ -302,7 +245,7 @@ fun HomeScreen(
 
         // Level & Rank Card
         if (profile != null) {
-            item {
+            item(key = "home_rank_card") {
                 RankProgressCard(
                     animeCount = profile.animeCount.toInt(),
                     episodes = profile.episodes.toInt(),
@@ -311,9 +254,36 @@ fun HomeScreen(
             }
         }
 
+        // Quick Genre Filter Chips -> Jump directly to Browse
+        item(key = "home_quick_genres") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("home_quick_genres_row")
+            ) {
+                items(quickGenres, key = { it.id }) { genre ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onQuickGenreClick(genre.id) },
+                        label = {
+                            Text(
+                                text = genre.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            labelColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier.testTag("home_quick_genre_${genre.id}")
+                    )
+                }
+            }
+        }
+
         // Continue Watching Row
         if (watchingList.isNotEmpty()) {
-            item {
+            item(key = "home_continue_watching") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Continue Watching",
@@ -322,12 +292,14 @@ fun HomeScreen(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(watchingList, key = { it.animeId }) { entry ->
+                            val liveMedia = catalogMetadataById[entry.animeId.toInt()]
                             ContinueWatchingCard(
                                 entry = entry,
+                                liveMedia = liveMedia,
                                 onIncrement = { onIncrementEpisode(entry) },
                                 onClick = {
                                     onAnimeClick(
-                                        AniListMedia(
+                                        liveMedia ?: AniListMedia(
                                             id = entry.animeId.toInt(),
                                             title = AniListTitle(english = entry.title),
                                             coverImage = AniListCoverImage(
@@ -346,52 +318,107 @@ fun HomeScreen(
             }
         }
 
-        // 4-Row Home Catalog (~100 anime with 6h local cache)
+        // Personalized "Because you like <Genre>" Row
+        if (recommendedGenreState != null && recommendedGenreState.items.isNotEmpty()) {
+            item(key = "home_rec_${recommendedGenreState.genre}") {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(animationSpec = tween(300)),
+                    exit = fadeOut(animationSpec = tween(200))
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("home_rec_row")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Because you like ",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = recommendedGenreState.genre,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = AccentViolet,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(recommendedGenreState.items, key = { "rec_${it.id}" }) { media ->
+                                AnimePosterTile(
+                                    media = media,
+                                    watchStatus = WatchStatus.fromCode(statusByAnimeId[media.id.toString()]),
+                                    onClick = { onAnimeClick(media) },
+                                    modifier = Modifier.width(142.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4-Row Home Catalog (AniList Primary + Jikan Backup + 6h Cache)
         when {
             allRowsLoading -> {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(190.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = AccentViolet)
+                item(key = "home_skeleton_loading") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Discovering Anime...",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ShimmerPosterRow(count = 6)
                     }
                 }
             }
             allRowsError -> {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                item(key = "home_offline_error") {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        ShimmerPosterRow(count = 6)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                                    RoundedCornerShape(18.dp)
+                                )
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Could not load catalog",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Check your connection and try again",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Button(
-                                onClick = onRetryCatalog,
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentViolet)
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Retry")
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Couldn’t load anime",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "The anime service may be busy. Check your connection and try again.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Button(
+                                    onClick = onRetryCatalog,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AccentViolet,
+                                        contentColor = Color(0xFF0E091E)
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("home_retry_button")
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -416,7 +443,7 @@ fun HomeScreen(
         }
 
         // Official Legal Channels
-        item {
+        item(key = "home_legal_channels") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Official Legal Channels",
@@ -459,7 +486,7 @@ fun HomeScreen(
 
         // Admin-Curated Legal Picks
         if (catalogPicksState is UiState.Success && catalogPicksState.data.isNotEmpty()) {
-            item {
+            item(key = "home_admin_picks") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Admin Curated Legal Picks",
@@ -502,12 +529,28 @@ fun HomeScreen(
 @Composable
 private fun ContinueWatchingCard(
     entry: WatchlistEntry,
+    liveMedia: AniListMedia?,
     onIncrement: () -> Unit,
     onClick: () -> Unit
 ) {
-    val rawPct = if (entry.totalEpisodes > 0) {
-        (entry.episodesWatched.toFloat() / entry.totalEpisodes.toFloat()).coerceIn(0f, 1f)
-    } else 0.4f
+    val watched = entry.episodesWatched.toInt().coerceAtLeast(0)
+    val nextEp = watched + 1
+    val total = entry.totalEpisodes.toInt().takeIf { it > 0 } ?: (liveMedia?.episodes ?: 0)
+    val aired = liveMedia?.airedEpisodes ?: 0
+    val status = liveMedia?.status
+    val done = total > 0 && watched >= total
+    val waitingNext = !done && AnimeEpisodeUtils.isUnairedBlocked(
+        targetEpisode = nextEp,
+        airedEpisodes = aired,
+        status = status
+    )
+
+    val rawPct = if (total > 0) {
+        (watched.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    } else if (aired > 0) {
+        (watched.toFloat() / aired.toFloat()).coerceIn(0f, 1f)
+    } else 0.35f
+
     val pct by animateFloatAsState(
         targetValue = rawPct,
         animationSpec = tween(durationMillis = 550),
@@ -518,56 +561,79 @@ private fun ContinueWatchingCard(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
-            .width(235.dp)
+            .width(214.dp)
             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
+            .testTag("continue_watching_card_${entry.animeId}")
     ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncImage(
-                model = entry.coverUrl,
-                contentDescription = entry.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(56.dp)
-                    .height(78.dp)
-                    .clip(RoundedCornerShape(10.dp))
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Ep ${entry.episodesWatched} / ${if (entry.totalEpisodes > 0) entry.totalEpisodes else "?"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AccentViolet
-                )
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { pct },
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                    model = entry.coverUrl,
+                    contentDescription = entry.title,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = AccentViolet,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
+                        .width(54.dp)
+                        .height(76.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Ep $watched / ${AnimeEpisodeUtils.formatEpisodeLabel(total.takeIf { it > 0 }, aired)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AccentViolet,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(pct)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Brush.horizontalGradient(listOf(AccentViolet, AccentPink)))
                 )
             }
-            Spacer(Modifier.width(6.dp))
-            FilledTonalIconButton(
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
                 onClick = onIncrement,
-                modifier = Modifier.size(48.dp)
+                enabled = !done && !waitingNext,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .testTag("cw_next_${entry.animeId}")
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Watch +1", tint = AccentViolet)
+                Text(
+                    text = when {
+                        done -> "Finished"
+                        waitingNext -> "Up to date ✓"
+                        else -> "▶ Ep $nextEp"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (done || waitingNext) MaterialTheme.colorScheme.onSurfaceVariant else AccentViolet
+                )
             }
         }
     }
@@ -589,14 +655,7 @@ private fun AnimeHorizontalSection(
         )
         when (state) {
             UiState.Loading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = AccentViolet)
-                }
+                ShimmerPosterRow(count = 5)
             }
             is UiState.Error -> {
                 Surface(
@@ -672,7 +731,7 @@ fun AnimePosterTile(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, CosmicBg.copy(alpha = 0.9f))
+                            listOf(Color.Transparent, CosmicBg.copy(alpha = 0.92f))
                         )
                     )
             )
@@ -725,11 +784,9 @@ fun AnimePosterTile(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
+                val epText = AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, media.airedEpisodes)
                 Text(
-                    text = buildString {
-                        append(media.format ?: "TV")
-                        media.episodes?.let { append(" • ${it}ep") }
-                    },
+                    text = "${media.format ?: "TV"} • $epText ep",
                     style = MaterialTheme.typography.labelSmall,
                     color = AccentViolet
                 )

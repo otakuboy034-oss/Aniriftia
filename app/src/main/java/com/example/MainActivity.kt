@@ -199,9 +199,12 @@ private fun AniTrackMainShell(currentUserId: String) {
     val popularState by viewModel.popularState.collectAsStateWithLifecycle()
     val topRatedState by viewModel.topRatedState.collectAsStateWithLifecycle()
     val upcomingState by viewModel.upcomingState.collectAsStateWithLifecycle()
+    val catalogMetadataById by viewModel.catalogMetadataById.collectAsStateWithLifecycle()
+    val recommendedGenreState by viewModel.recommendedGenreState.collectAsStateWithLifecycle()
     val browseUiState by viewModel.browseUiState.collectAsStateWithLifecycle()
 
     val selectedMedia by viewModel.selectedMedia.collectAsStateWithLifecycle()
+    val canNavigateDetailBack by viewModel.canNavigateDetailBack.collectAsStateWithLifecycle()
     val charactersState by viewModel.charactersState.collectAsStateWithLifecycle()
     val streamingLinksState by viewModel.streamingLinksState.collectAsStateWithLifecycle()
     val selectedPublicUser by viewModel.selectedPublicUser.collectAsStateWithLifecycle()
@@ -441,13 +444,20 @@ private fun AniTrackMainShell(currentUserId: String) {
                                     topRatedState = topRatedState,
                                     upcomingState = upcomingState,
                                     continueWatchingState = continueWatchingState,
+                                    recommendedGenreState = recommendedGenreState,
+                                    catalogMetadataById = catalogMetadataById,
                                     statusByAnimeId = statusByAnimeId,
                                     noticesState = noticesState,
                                     catalogPicksState = catalogPicksState,
                                     appConfig = appConfig,
-                                    onAnimeClick = viewModel::selectMedia,
+                                    onAnimeClick = { viewModel.selectMedia(it) },
                                     onIncrementEpisode = viewModel::incrementEpisode,
-                                    onRetryCatalog = { viewModel.loadInitialCatalog(force = true) }
+                                    onRetryCatalog = { viewModel.loadInitialCatalog(force = true) },
+                                    onQuickGenreClick = { genreId ->
+                                        viewModel.selectGenre(genreId)
+                                        navigateToTab(ROUTE_BROWSE)
+                                    },
+                                    onBrowseAllClick = { navigateToTab(ROUTE_BROWSE) }
                                 )
                             }
                             composable(ROUTE_BROWSE) {
@@ -458,19 +468,20 @@ private fun AniTrackMainShell(currentUserId: String) {
                                     onSearchSubmit = { viewModel.searchBrowse() },
                                     onGenreSelected = viewModel::selectGenre,
                                     onLoadMore = viewModel::loadMoreBrowse,
-                                    onAnimeClick = viewModel::selectMedia
+                                    onAnimeClick = { viewModel.selectMedia(it) }
                                 )
                             }
                             composable(ROUTE_WATCHLIST) {
                                 WatchlistScreen(
                                     watchlistPageState = myWatchlistPageState,
                                     statusCnt = statusCnt,
+                                    catalogMetadataById = catalogMetadataById,
                                     onSelectFilter = viewModel::selectWatchlistFilter,
                                     onLoadMore = viewModel::loadMoreMyWatchlist,
                                     onRetry = viewModel::retryMyWatchlist,
                                     onIncrementEpisode = viewModel::incrementEpisode,
                                     onRemoveEntry = viewModel::removeFromWatchlist,
-                                    onAnimeClick = viewModel::selectMedia
+                                    onAnimeClick = { viewModel.selectMedia(it) }
                                 )
                             }
                             composable(ROUTE_COMMUNITY) {
@@ -527,7 +538,7 @@ private fun AniTrackMainShell(currentUserId: String) {
                                         viewModel.openUsernamePicker(currentName, isFirstTime = false)
                                     },
                                     onUpdateBio = viewModel::updateBio,
-                                    onAnimeClick = viewModel::selectMedia,
+                                    onAnimeClick = { viewModel.selectMedia(it) },
                                     onSignOut = {
                                         signOut(credentialManager = credentialManager, scope = scope)
                                     }
@@ -571,7 +582,7 @@ private fun AniTrackMainShell(currentUserId: String) {
                 onRetryWatchlist = viewModel::retryPublicWatchlist,
                 onDismiss = { viewModel.openPublicProfile(null) },
                 onToggleFollow = { viewModel.toggleFollow(publicUser.uid, fallbackProfile, isFollowing) },
-                onAnimeClick = viewModel::selectMedia
+                onAnimeClick = { viewModel.selectMedia(it) }
             )
         }
 
@@ -588,11 +599,15 @@ private fun AniTrackMainShell(currentUserId: String) {
                 reviewsFlow = remember(detailMedia.id) { viewModel.observeAnimeReviews(detailMedia.id) },
                 favoriteCharIds = favCharIds,
                 isFavAnime = detailMedia.id in favAnimeIds,
+                canNavigateBack = canNavigateDetailBack,
                 currentUserId = currentUserId,
                 isAdmin = viewModel.isAdmin,
                 observePostLiked = viewModel::observePostLiked,
                 observePostComments = viewModel::observePostComments,
                 onDismiss = { viewModel.selectMedia(null) },
+                onNavigateBack = viewModel::navigateDetailBack,
+                onOpenRelatedAnime = viewModel::openRelatedMedia,
+                onBlockedEpisodeTap = viewModel::notifyUnairedEpisodeBlocked,
                 onSaveWatchlist = { status, eps, score ->
                     viewModel.saveWatchlistEntry(
                         animeId = detailMedia.id,

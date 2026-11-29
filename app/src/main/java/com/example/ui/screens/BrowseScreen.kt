@@ -171,15 +171,11 @@ fun BrowseScreen(
         ) {
             when {
                 browseUiState.isInitialLoading -> {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(260.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = AccentViolet)
-                        }
+                    items(8, key = { "browse_sk_$it" }) {
+                        com.example.ui.components.ShimmerPosterCard(
+                            brush = com.example.ui.components.rememberShimmerBrush(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
                 browseUiState.errorMessage != null && browseUiState.items.isEmpty() -> {

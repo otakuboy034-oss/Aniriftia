@@ -17,10 +17,14 @@ import com.example.data.model.PostComment
 import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
+import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
+import com.example.data.network.AniListTitle
 import com.example.data.network.AnimeCharacterItem
+import com.example.data.network.RelatedAnimeItem
 import com.example.data.network.StreamingLink
 import com.example.data.repository.AniTrackRepository
+import com.example.domain.AnimeEpisodeUtils
 import com.example.domain.RankSystem
 import com.example.ui.components.encodeAvatarUriToDataUrl
 import com.google.firebase.auth.FirebaseAuth
@@ -60,6 +64,11 @@ data class UsernameDialogState(
     val isFirstTime: Boolean,
     val isSaving: Boolean = false,
     val errorMessage: String? = null
+)
+
+data class RecommendedGenreRow(
+    val genre: String,
+    val items: List<AniListMedia>
 )
 
 data class BrowseUiState(
@@ -181,11 +190,20 @@ class AniTrackViewModel(
     private val _upcomingState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
     val upcomingState: StateFlow<UiState<List<AniListMedia>>> = _upcomingState.asStateFlow()
 
+    private val _catalogMetadataById = MutableStateFlow<Map<Int, AniListMedia>>(emptyMap())
+    val catalogMetadataById: StateFlow<Map<Int, AniListMedia>> = _catalogMetadataById.asStateFlow()
+
+    private val _recommendedGenreState = MutableStateFlow<RecommendedGenreRow?>(null)
+    val recommendedGenreState: StateFlow<RecommendedGenreRow?> = _recommendedGenreState.asStateFlow()
+
     private val _browseUiState = MutableStateFlow(BrowseUiState())
     val browseUiState: StateFlow<BrowseUiState> = _browseUiState.asStateFlow()
 
     private val _selectedMedia = MutableStateFlow<AniListMedia?>(null)
     val selectedMedia: StateFlow<AniListMedia?> = _selectedMedia.asStateFlow()
+
+    private val _canNavigateDetailBack = MutableStateFlow(false)
+    val canNavigateDetailBack: StateFlow<Boolean> = _canNavigateDetailBack.asStateFlow()
 
     private val _charactersState = MutableStateFlow<UiState<List<AnimeCharacterItem>>>(UiState.Success(emptyList()))
     val charactersState: StateFlow<UiState<List<AnimeCharacterItem>>> = _charactersState.asStateFlow()
@@ -226,6 +244,10 @@ class AniTrackViewModel(
     private var publicWatchlistCursor: DocumentSnapshot? = null
     private var publicWatchlistSeq: Long = 0L
     private val seenPublicWatchlistIds = mutableSetOf<Long>()
+    private val mediaBackStack = ArrayDeque<AniListMedia>()
+    private var detailSeq: Long = 0L
+    private var recSeq: Long = 0L
+    private var lastRecGenre: String? = null
 
     init {
         bootstrapSession()
@@ -233,6 +255,7 @@ class AniTrackViewModel(
         loadInitialCatalog(force = false)
         loadBrowse(reset = true)
         observeRankChanges()
+        observePersonalizedRecommendations()
     }
 
     private fun bootstrapSession() {
@@ -427,6 +450,73 @@ class AniTrackViewModel(
         }
     }
 
+    private fun indexMediaMetadata(items: List<AniListMedia>) {
+        if (items.isEmpty()) return
+        _catalogMetadataById.update { existing ->
+            val next = existing.toMutableMap()
+            for (item in items) {
+                if (item.id <= 0) continue
+                val prev = next[item.id]
+                next[item.id] = if (prev == null) {
+                    item
+                } else {
+                    item.copy(
+                        airedEpisodes = if (item.airedEpisodes > 0) item.airedEpisodes else prev.airedEpisodes,
+                        status = item.status ?: prev.status,
+                        episodes = item.episodes ?: prev.episodes,
+                        relations = item.relations.ifEmpty { prev.relations },
+                        studiosList = item.studiosList.ifEmpty { prev.studiosList },
+                        description = item.description ?: prev.description,
+                        bannerImage = item.bannerImage ?: prev.bannerImage
+                    )
+                }
+            }
+            next
+        }
+    }
+
+    private fun observePersonalizedRecommendations() {
+        viewModelScope.launch {
+            profileState.collect { state ->
+                val profile = (state as? UiState.Success)?.data ?: return@collect
+                val topGenre = AnimeEpisodeUtils.pickRecommendedGenre(profile.animeCount, profile.genreCnt)
+                if (topGenre == null) {
+                    lastRecGenre = null
+                    _recommendedGenreState.value = null
+                    return@collect
+                }
+                val excludedIds = profile.idx.keys.mapNotNull { it.toIntOrNull() }.toSet()
+                val existingRow = _recommendedGenreState.value
+                if (topGenre == lastRecGenre && existingRow != null && existingRow.genre == topGenre) {
+                    val filtered = existingRow.items.filter { it.id !in excludedIds }
+                    if (filtered.isEmpty()) {
+                        _recommendedGenreState.value = null
+                    } else if (filtered.size != existingRow.items.size) {
+                        _recommendedGenreState.value = existingRow.copy(items = filtered)
+                    }
+                    return@collect
+                }
+                lastRecGenre = topGenre
+                val reqSeq = ++recSeq
+                repository.fetchGenreRecommendations(topGenre, excludedIds)
+                    .onSuccess { items ->
+                        if (reqSeq != recSeq) return@onSuccess
+                        indexMediaMetadata(items)
+                        _recommendedGenreState.value = if (items.isNotEmpty()) {
+                            RecommendedGenreRow(genre = topGenre, items = items)
+                        } else {
+                            null
+                        }
+                    }
+                    .onFailure {
+                        if (reqSeq == recSeq && _recommendedGenreState.value?.genre != topGenre) {
+                            _recommendedGenreState.value = null
+                        }
+                    }
+            }
+        }
+    }
+
     fun loadInitialCatalog(force: Boolean = false) {
         viewModelScope.launch {
             _airingState.value = UiState.Loading
@@ -443,6 +533,7 @@ class AniTrackViewModel(
                         _topRatedState.value = err
                         _upcomingState.value = err
                     } else {
+                        indexMediaMetadata(rows.airing + rows.popular + rows.top + rows.upcoming)
                         _airingState.value = UiState.Success(rows.airing)
                         _popularState.value = UiState.Success(rows.popular)
                         _topRatedState.value = UiState.Success(rows.top)
@@ -517,6 +608,7 @@ class AniTrackViewModel(
             if (reqSeq != browseSeq) return@launch
 
             res.onSuccess { pageRes ->
+                indexMediaMetadata(pageRes.items)
                 val freshItems = pageRes.items.filter { seenBrowseIds.add(it.id) }
                 val combined = if (reset) freshItems else _browseUiState.value.items + freshItems
                 _browseUiState.update {
@@ -631,44 +723,125 @@ class AniTrackViewModel(
         }
     }
 
-    fun selectMedia(media: AniListMedia?) {
-        _selectedMedia.value = media
+    fun selectMedia(media: AniListMedia?, pushHistory: Boolean = false) {
         if (media == null) {
+            detailSeq++
+            mediaBackStack.clear()
+            _canNavigateDetailBack.value = false
+            _selectedMedia.value = null
             _selectedAnimeEntry.value = null
             _charactersState.value = UiState.Success(emptyList())
             _streamingLinksState.value = UiState.Success(emptyList())
             return
         }
+
+        if (pushHistory) {
+            val current = _selectedMedia.value
+            if (current != null && current.id != media.id) {
+                mediaBackStack.addLast(current)
+            }
+        } else {
+            // Fresh root open from Home/Browse/Watchlist resets any prior history
+            mediaBackStack.clear()
+        }
+        _canNavigateDetailBack.value = mediaBackStack.isNotEmpty()
+        openMediaSession(media)
+    }
+
+    fun openRelatedMedia(related: RelatedAnimeItem) {
+        val cached = _catalogMetadataById.value[related.malId]
+        val seed = cached ?: AniListMedia(
+            id = related.malId,
+            title = AniListTitle(english = related.title),
+            coverImage = AniListCoverImage(
+                large = related.coverUrl,
+                extraLarge = related.coverUrl
+            ),
+            episodes = related.episodes,
+            status = related.status,
+            seasonYear = related.seasonYear,
+            format = related.format
+        )
+        selectMedia(seed, pushHistory = true)
+    }
+
+    fun navigateDetailBack() {
+        val previous = mediaBackStack.removeLastOrNull()
+        _canNavigateDetailBack.value = mediaBackStack.isNotEmpty()
+        if (previous != null) {
+            openMediaSession(previous)
+        } else {
+            selectMedia(null)
+        }
+    }
+
+    private fun openMediaSession(media: AniListMedia) {
+        val reqSeq = ++detailSeq
+        val cached = _catalogMetadataById.value[media.id]
+        val initialMedia = if (cached != null) {
+            media.copy(
+                title = media.title ?: cached.title,
+                coverImage = media.coverImage ?: cached.coverImage,
+                bannerImage = media.bannerImage ?: cached.bannerImage,
+                episodes = media.episodes ?: cached.episodes,
+                airedEpisodes = if (media.airedEpisodes > 0) media.airedEpisodes else cached.airedEpisodes,
+                status = media.status ?: cached.status,
+                seasonYear = media.seasonYear ?: cached.seasonYear,
+                format = media.format ?: cached.format,
+                genres = media.genres.ifEmpty { cached.genres },
+                description = media.description ?: cached.description,
+                studiosList = media.studiosList.ifEmpty { cached.studiosList },
+                relations = media.relations.ifEmpty { cached.relations }
+            )
+        } else {
+            media
+        }
+
+        _selectedMedia.value = initialMedia
         val seedEntry = (continueWatchingState.value as? UiState.Success)?.data
             ?.firstOrNull { it.animeId.toInt() == media.id }
             ?: _myWatchlistPageState.value.items.firstOrNull { it.animeId.toInt() == media.id }
         _selectedAnimeEntry.value = seedEntry
         _charactersState.value = UiState.Loading
         _streamingLinksState.value = UiState.Loading
+
         viewModelScope.launch {
-            repository.fetchMyWatchlistEntry(currentUserId, media.id).onSuccess { entry ->
-                if (_selectedMedia.value?.id == media.id) {
+            repository.fetchMyWatchlistEntry(currentUserId, initialMedia.id).onSuccess { entry ->
+                if (detailSeq == reqSeq && _selectedMedia.value?.id == initialMedia.id) {
                     _selectedAnimeEntry.value = entry
                 }
             }
-            if (media.description.isNullOrBlank() || media.studiosList.isEmpty()) {
-                repository.fetchAnimeById(media.id).onSuccess { fullMedia ->
-                    if (_selectedMedia.value?.id == media.id) {
-                        _selectedMedia.value = fullMedia
-                    }
+
+            repository.fetchAnimeById(initialMedia.id).onSuccess { fresh ->
+                indexMediaMetadata(listOf(fresh))
+                if (detailSeq == reqSeq && _selectedMedia.value?.id == initialMedia.id) {
+                    val current = _selectedMedia.value ?: initialMedia
+                    _selectedMedia.value = fresh.copy(
+                        title = fresh.title ?: current.title,
+                        coverImage = fresh.coverImage ?: current.coverImage,
+                        bannerImage = fresh.bannerImage ?: current.bannerImage,
+                        episodes = fresh.episodes ?: current.episodes,
+                        airedEpisodes = if (fresh.airedEpisodes > 0) fresh.airedEpisodes else current.airedEpisodes,
+                        status = fresh.status ?: current.status,
+                        genres = fresh.genres.ifEmpty { current.genres },
+                        description = fresh.description ?: current.description,
+                        studiosList = fresh.studiosList.ifEmpty { current.studiosList },
+                        relations = fresh.relations.ifEmpty { current.relations }
+                    )
                 }
             }
-            val res = repository.fetchAnimeCharacters(media.id)
-            if (_selectedMedia.value?.id == media.id) {
+
+            val res = repository.fetchAnimeCharacters(initialMedia.id)
+            if (detailSeq == reqSeq && _selectedMedia.value?.id == initialMedia.id) {
                 _charactersState.value = res.fold(
                     onSuccess = { UiState.Success(it) },
                     onFailure = { UiState.Success(emptyList()) }
                 )
             }
             delay(350)
-            if (_selectedMedia.value?.id == media.id) {
-                val streamsRes = repository.fetchAnimeStreamingLinks(media.id)
-                if (_selectedMedia.value?.id == media.id) {
+            if (detailSeq == reqSeq && _selectedMedia.value?.id == initialMedia.id) {
+                val streamsRes = repository.fetchAnimeStreamingLinks(initialMedia.id)
+                if (detailSeq == reqSeq && _selectedMedia.value?.id == initialMedia.id) {
                     _streamingLinksState.value = streamsRes.fold(
                         onSuccess = { UiState.Success(it) },
                         onFailure = { UiState.Success(emptyList()) }
@@ -783,6 +956,10 @@ class AniTrackViewModel(
         _toastMessage.value = null
     }
 
+    fun notifyUnairedEpisodeBlocked() {
+        _toastMessage.value = "That episode has not aired yet ⚠️"
+    }
+
     fun saveWatchlistEntry(
         animeId: Int,
         title: String,
@@ -793,6 +970,17 @@ class AniTrackViewModel(
         score: Int,
         genres: List<String>
     ) {
+        val meta = _selectedMedia.value?.takeIf { it.id == animeId } ?: _catalogMetadataById.value[animeId]
+        if (episodesWatched > 0 && AnimeEpisodeUtils.isUnairedBlocked(
+                targetEpisode = episodesWatched,
+                airedEpisodes = meta?.airedEpisodes ?: 0,
+                status = meta?.status
+            )
+        ) {
+            _toastMessage.value = "That episode has not aired yet ⚠️"
+            return
+        }
+
         viewModelScope.launch {
             repository.upsertWatchlistItem(
                 animeId = animeId,
@@ -845,11 +1033,24 @@ class AniTrackViewModel(
     }
 
     fun incrementEpisode(entry: WatchlistEntry) {
-        val total = entry.totalEpisodes.toInt()
+        val meta = _catalogMetadataById.value[entry.animeId.toInt()]
+        val total = entry.totalEpisodes.toInt().takeIf { it > 0 } ?: (meta?.episodes ?: 0)
+        val currentEp = entry.episodesWatched.toInt()
+        if (total > 0 && currentEp >= total) return
+        val nextEp = currentEp + 1
+        if (AnimeEpisodeUtils.isUnairedBlocked(
+                targetEpisode = nextEp,
+                airedEpisodes = meta?.airedEpisodes ?: 0,
+                status = meta?.status
+            )
+        ) {
+            _toastMessage.value = "That episode has not aired yet ⚠️"
+            return
+        }
         val maxEp = if (total > 0) total else 5000
-        val nextEp = (entry.episodesWatched.toInt() + 1).coerceAtMost(maxEp)
+        val clampedNext = nextEp.coerceAtMost(maxEp)
         val nextStatus = when {
-            total > 0 && nextEp >= total -> WatchStatus.COMPLETED
+            total > 0 && clampedNext >= total -> WatchStatus.COMPLETED
             entry.watchStatus == WatchStatus.PLANNING -> WatchStatus.WATCHING
             else -> entry.watchStatus
         }
@@ -858,7 +1059,7 @@ class AniTrackViewModel(
             title = entry.title,
             coverUrl = entry.coverUrl,
             status = nextStatus,
-            episodesWatched = nextEp,
+            episodesWatched = clampedNext,
             totalEpisodes = total,
             score = entry.score.toInt(),
             genres = entry.genres

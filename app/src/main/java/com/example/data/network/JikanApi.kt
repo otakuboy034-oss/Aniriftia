@@ -1,5 +1,6 @@
 package com.example.data.network
 
+import com.example.domain.AnimeEpisodeUtils
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -35,6 +36,7 @@ data class JikanAnimeDto(
     @Json(name = "mal_id") val malId: Int = 0,
     val title: String? = null,
     @Json(name = "title_english") val titleEnglish: String? = null,
+    @Json(name = "title_japanese") val titleJapanese: String? = null,
     val images: JikanImages? = null,
     val trailer: JikanTrailer? = null,
     val episodes: Int? = null,
@@ -42,32 +44,57 @@ data class JikanAnimeDto(
     val year: Int? = null,
     val type: String? = null,
     val status: String? = null,
+    val rating: String? = null,
     val synopsis: String? = null,
     val url: String? = null,
     val genres: List<JikanNamedItem> = emptyList(),
+    @Json(name = "explicit_genres") val explicitGenres: List<JikanNamedItem> = emptyList(),
+    val themes: List<JikanNamedItem> = emptyList(),
+    val demographics: List<JikanNamedItem> = emptyList(),
     val studios: List<JikanNamedItem> = emptyList()
 ) {
+    fun hasPoster(): Boolean {
+        return !(images?.jpg?.largeImageUrl
+            ?: images?.jpg?.imageUrl
+            ?: images?.webp?.largeImageUrl
+            ?: images?.webp?.imageUrl).isNullOrBlank()
+    }
+
+    fun isExplicitlyBlocked(): Boolean {
+        return com.example.domain.ContentFilter.isBlocked(
+            rating = rating,
+            explicitGenres = explicitGenres.mapNotNull { it.name },
+            genres = genres.mapNotNull { it.name },
+            themes = themes.mapNotNull { it.name },
+            demographics = demographics.mapNotNull { it.name },
+            titles = listOf(title, titleEnglish, titleJapanese)
+        )
+    }
+
     fun toAniListMedia(): AniListMedia {
         val studioNames = studios.mapNotNull { it.name }
         val banner = trailer?.images?.maximumImageUrl
             ?: images?.jpg?.largeImageUrl
             ?: images?.jpg?.imageUrl
+        val normalizedStatus = AnimeEpisodeUtils.normalizeJikanStatus(status)
+        val computedAired = if (normalizedStatus == "FINISHED") (episodes ?: 0).coerceAtLeast(0) else 0
         return AniListMedia(
             id = malId,
             title = AniListTitle(
                 romaji = title,
                 english = titleEnglish ?: title,
-                native = null
+                native = titleJapanese
             ),
             coverImage = AniListCoverImage(
                 large = images?.jpg?.imageUrl ?: images?.webp?.imageUrl,
                 extraLarge = images?.jpg?.largeImageUrl ?: images?.webp?.largeImageUrl ?: images?.jpg?.imageUrl
             ),
             bannerImage = banner,
-            episodes = episodes,
+            episodes = episodes?.takeIf { it > 0 },
+            airedEpisodes = computedAired,
             averageScore = score?.let { (it * 10.0).toInt().coerceIn(0, 100) },
             popularity = null,
-            status = status,
+            status = normalizedStatus.ifBlank { null },
             seasonYear = year,
             format = type ?: "TV",
             genres = genres.mapNotNull { it.name },

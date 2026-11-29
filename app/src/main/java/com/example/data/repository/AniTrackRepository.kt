@@ -20,12 +20,16 @@ import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListApi
 import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
+import com.example.data.network.AniListMediaDto
 import com.example.data.network.AniListTitle
 import com.example.data.network.AnimeCharacterItem
 import com.example.data.network.GraphQlRequest
+import com.example.data.network.JikanAnimeDto
 import com.example.data.network.JikanApi
 import com.example.data.network.StreamingLink
+import com.example.domain.ContentFilter
 import com.example.domain.RankSystem
+import java.io.IOException
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -203,13 +207,52 @@ class AniTrackRepository(
             } catch (e: HttpException) {
                 if (e.code() == 429 && attempt < tries) {
                     lastError = e
-                    delay(1000L * attempt)
+                    val waitMs = 2000L * attempt
+                    Log.w(TAG, "Jikan rate limited (429) — waiting ${waitMs}ms")
+                    delay(waitMs)
+                } else {
+                    throw e
+                }
+            } catch (e: IOException) {
+                if (attempt < tries) {
+                    lastError = e
+                    delay(800L * attempt)
                 } else {
                     throw e
                 }
             }
         }
         throw lastError ?: IllegalStateException("Jikan rate limit")
+    }
+
+    private fun filterSafeJikanList(dtos: List<JikanAnimeDto>, label: String): List<AniListMedia> {
+        val withPoster = dtos.filter { it.malId > 0 && it.hasPoster() }
+        val safeDtos = ContentFilter.filterList(
+            list = withPoster,
+            isBlockedPredicate = { it.isExplicitlyBlocked() },
+            onFailsafeTriggered = { blocked, total ->
+                Log.w(TAG, "[ContentFilter] Failsafe triggered on Jikan $label: $blocked/$total blocked")
+            }
+        )
+        return safeDtos
+            .map { it.toAniListMedia() }
+            .filter { it.id > 0 }
+            .distinctBy { it.id }
+    }
+
+    private fun filterSafeAniListDtos(dtos: List<AniListMediaDto>, label: String): List<AniListMedia> {
+        val mapped = dtos
+            .mapNotNull { it.toAniListMediaOrNull() }
+            .filter { media ->
+                !(media.coverImage?.extraLarge ?: media.coverImage?.large ?: media.coverImage?.medium).isNullOrBlank()
+            }
+        return ContentFilter.filterList(
+            list = mapped,
+            isBlockedPredicate = { ContentFilter.isBlocked(it) },
+            onFailsafeTriggered = { blocked, total ->
+                Log.w(TAG, "[ContentFilter] Failsafe triggered on AniList $label: $blocked/$total blocked")
+            }
+        ).distinctBy { it.id }
     }
 
     private val homeCacheMoshi: Moshi by lazy {
@@ -254,59 +297,117 @@ class AniTrackRepository(
         }
     }
 
-    // --- Public Anime Catalog (4-Row Home with 6h Cache + Paginated Jikan Browse) ---
+    // --- Public Anime Catalog (AniList Primary 1-Call Home + Jikan Backup + 6h v2 Cache) ---
     suspend fun fetchHomeRows(prefs: SharedPreferences?, force: Boolean = false): Result<HomeCatalogRows> {
         if (!force && prefs != null) {
             readCachedHomeRows(prefs)?.let { return Result.success(it) }
         }
 
-        suspend fun fetchRow(block: suspend () -> List<AniListMedia>): List<AniListMedia> {
-            return try {
-                jikanWithRetry { block() }
-                    .filter { it.id > 0 }
-                    .distinctBy { it.id }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Jikan home row fetch failed", e)
-                emptyList()
+        var airing: List<AniListMedia> = emptyList()
+        var popular: List<AniListMedia> = emptyList()
+        var top: List<AniListMedia> = emptyList()
+        var upcoming: List<AniListMedia> = emptyList()
+
+        try {
+            val response = aniListApi.queryAnime(
+                GraphQlRequest(query = AniListApi.HOME_QUERY)
+            )
+            val firstError = response.errors?.firstOrNull()?.message
+            if (!firstError.isNullOrBlank()) {
+                throw IllegalStateException(firstError)
+            }
+            val data = response.data
+            airing = filterSafeAniListDtos(data?.airing?.media.orEmpty(), "home_airing").take(25)
+            popular = filterSafeAniListDtos(data?.popular?.media.orEmpty(), "home_popular").take(25)
+            top = filterSafeAniListDtos(data?.top?.media.orEmpty(), "home_top").take(25)
+            upcoming = filterSafeAniListDtos(data?.upcoming?.media.orEmpty(), "home_upcoming").take(25)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "AniList home batch failed, falling back to Jikan", e)
+        }
+
+        val aniListRowCount = listOf(airing, popular, top, upcoming).count { it.isNotEmpty() }
+        if (aniListRowCount < 3) {
+            suspend fun fetchJikanRow(label: String, block: suspend () -> List<JikanAnimeDto>): List<AniListMedia> {
+                return try {
+                    filterSafeJikanList(jikanWithRetry { block() }, label).take(25)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Jikan home row backup failed ($label)", e)
+                    emptyList()
+                }
+            }
+
+            if (airing.isEmpty()) {
+                airing = fetchJikanRow("airing") { jikanApi.getSeasonalNow(limit = 25, sfw = true).data }
+                delay(650)
+            }
+            if (popular.isEmpty()) {
+                popular = fetchJikanRow("popular") { jikanApi.getTopAnime(filter = "bypopularity", limit = 25, sfw = true).data }
+                delay(650)
+            }
+            if (top.isEmpty()) {
+                top = fetchJikanRow("top") { jikanApi.getTopAnime(filter = null, limit = 25, sfw = true).data }
+                delay(650)
+            }
+            if (upcoming.isEmpty()) {
+                upcoming = fetchJikanRow("upcoming") { jikanApi.getSeasonalUpcoming(limit = 25, sfw = true).data }
             }
         }
 
-        val airing = fetchRow { jikanApi.getSeasonalNow(limit = 25, sfw = true).data.map { it.toAniListMedia() } }
-        delay(400)
-        val popular = fetchRow { jikanApi.getTopAnime(filter = "bypopularity", limit = 25, sfw = true).data.map { it.toAniListMedia() } }
-        delay(400)
-        val top = fetchRow { jikanApi.getTopAnime(filter = null, limit = 25, sfw = true).data.map { it.toAniListMedia() } }
-        delay(400)
-        val upcoming = fetchRow { jikanApi.getSeasonalUpcoming(limit = 25, sfw = true).data.map { it.toAniListMedia() } }
-
-        var resultRows = HomeCatalogRows(
+        val resultRows = HomeCatalogRows(
             airing = airing,
             popular = popular,
             top = top,
             upcoming = upcoming
         )
 
-        if (resultRows.isEmpty) {
-            val fallback = fetchAniListFallback(sort = "SCORE_DESC", search = null, perPage = 25)
-                .getOrElse { OFFLINE_FALLBACK_CATALOG }
-                .ifEmpty { OFFLINE_FALLBACK_CATALOG }
-            resultRows = HomeCatalogRows(top = fallback)
-        } else if (prefs != null) {
+        if (resultRows.top.isEmpty() && resultRows.airing.isEmpty() && resultRows.popular.isEmpty()) {
+            return Result.failure(IllegalStateException("Could not load anime catalog. Check your connection and retry."))
+        }
+
+        if (prefs != null && resultRows.nonEmptyRowCount >= 3) {
             writeCachedHomeRows(prefs, resultRows)
         }
 
         return Result.success(resultRows)
     }
 
+    suspend fun fetchGenreRecommendations(
+        genre: String,
+        excludedMalIds: Set<Int>
+    ): Result<List<AniListMedia>> {
+        return try {
+            val response = aniListApi.queryAnime(
+                GraphQlRequest(
+                    query = AniListApi.GENRE_REC_QUERY,
+                    variables = mapOf("genre" to genre)
+                )
+            )
+            val firstError = response.errors?.firstOrNull()?.message
+            if (!firstError.isNullOrBlank()) {
+                return Result.failure(IllegalStateException(firstError))
+            }
+            val items = filterSafeAniListDtos(response.data?.Page?.media.orEmpty(), "rec_$genre")
+                .filter { it.id !in excludedMalIds }
+                .take(20)
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to fetch AniList genre recs for $genre", e)
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchTopAnime(filter: String? = null, limit: Int = 25): Result<List<AniListMedia>> {
         return try {
-            val jikanRes = jikanWithRetry {
+            val jikanDtos = jikanWithRetry {
                 jikanApi.getTopAnime(filter = filter, limit = limit)
             }.data
-                .map { it.toAniListMedia() }
-                .filter { it.id > 0 }
+            val jikanRes = filterSafeJikanList(jikanDtos, "top_${filter ?: "all"}")
             if (jikanRes.isNotEmpty()) {
                 Result.success(jikanRes)
             } else {
@@ -348,10 +449,7 @@ class AniTrackRepository(
                     sfw = true
                 )
             }
-            val items = res.data
-                .map { it.toAniListMedia() }
-                .filter { it.id > 0 }
-                .distinctBy { it.id }
+            val items = filterSafeJikanList(res.data, "browse_p$page")
             Result.success(
                 BrowsePageResult(
                     items = items,
@@ -369,7 +467,7 @@ class AniTrackRepository(
     suspend fun searchAnime(query: String, limit: Int = 25): Result<List<AniListMedia>> {
         val clean = query.trim()
         return try {
-            val jikanRes = jikanWithRetry {
+            val jikanDtos = jikanWithRetry {
                 jikanApi.searchAnime(
                     page = 1,
                     query = clean.ifBlank { null },
@@ -377,7 +475,8 @@ class AniTrackRepository(
                     sort = if (clean.isBlank()) "asc" else "desc",
                     limit = limit
                 )
-            }.data.map { it.toAniListMedia() }.filter { it.id > 0 }
+            }.data
+            val jikanRes = filterSafeJikanList(jikanDtos, "search")
             if (jikanRes.isNotEmpty()) {
                 Result.success(jikanRes)
             } else {
@@ -392,6 +491,26 @@ class AniTrackRepository(
     }
 
     suspend fun fetchAnimeById(animeId: Int): Result<AniListMedia> {
+        // Primary: live AniList fetch (accurate nextAiringEpisode + season relations)
+        try {
+            val response = aniListApi.queryAnime(
+                GraphQlRequest(
+                    query = AniListApi.DETAIL_WITH_RELATIONS_QUERY,
+                    variables = mapOf("id" to animeId)
+                )
+            )
+            if (response.errors.isNullOrEmpty()) {
+                val alMedia = response.data?.Media?.toAniListMediaOrNull()
+                if (alMedia != null) {
+                    return Result.success(alMedia)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "AniList detail fetch failed for $animeId, falling back to Jikan", e)
+        }
+
         return try {
             val dto = jikanWithRetry { jikanApi.getAnimeById(animeId) }.data
             val media = dto?.toAniListMedia()?.takeIf { it.id > 0 }
@@ -473,7 +592,10 @@ class AniTrackRepository(
             val response = aniListApi.queryAnime(
                 GraphQlRequest(query = AniListApi.DISCOVER_QUERY, variables = vars)
             )
-            Result.success(response.data?.Page?.media.orEmpty())
+            val mapped = response.data?.Page?.media.orEmpty()
+                .mapNotNull { it.toAniListMediaOrNull() }
+                .distinctBy { it.id }
+            Result.success(mapped)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2402,7 +2524,7 @@ class AniTrackRepository(
 
     private companion object {
         const val TAG = "AniTrackRepo"
-        const val KEY_HOME_ROWS_CACHE = "home_rows_v1"
+        const val KEY_HOME_ROWS_CACHE = "home_rows_v2"
         const val HOME_CACHE_TTL_MS = 6L * 3600L * 1000L
 
         val OFFLINE_FALLBACK_CATALOG = listOf(
@@ -2414,6 +2536,8 @@ class AniTrackRepository(
                     extraLarge = "https://cdn.myanimelist.net/images/anime/10/47347l.jpg"
                 ),
                 episodes = 25,
+                airedEpisodes = 25,
+                status = "FINISHED",
                 averageScore = 85,
                 seasonYear = 2013,
                 format = "TV",
@@ -2428,11 +2552,45 @@ class AniTrackRepository(
                     extraLarge = "https://cdn.myanimelist.net/images/anime/9/9453l.jpg"
                 ),
                 episodes = 37,
+                airedEpisodes = 37,
+                status = "FINISHED",
                 averageScore = 86,
                 seasonYear = 2006,
                 format = "TV",
                 genres = listOf("Mystery", "Suspense", "Supernatural"),
                 studiosList = listOf("Madhouse")
+            ),
+            AniListMedia(
+                id = 5114,
+                title = AniListTitle(romaji = "Fullmetal Alchemist: Brotherhood", english = "Fullmetal Alchemist: Brotherhood"),
+                coverImage = AniListCoverImage(
+                    large = "https://cdn.myanimelist.net/images/anime/1223/96541.jpg",
+                    extraLarge = "https://cdn.myanimelist.net/images/anime/1223/96541l.jpg"
+                ),
+                episodes = 64,
+                airedEpisodes = 64,
+                status = "FINISHED",
+                averageScore = 91,
+                seasonYear = 2009,
+                format = "TV",
+                genres = listOf("Action", "Adventure", "Drama", "Fantasy"),
+                studiosList = listOf("Bones")
+            ),
+            AniListMedia(
+                id = 9253,
+                title = AniListTitle(romaji = "Steins;Gate", english = "Steins;Gate"),
+                coverImage = AniListCoverImage(
+                    large = "https://cdn.myanimelist.net/images/anime/5/73199.jpg",
+                    extraLarge = "https://cdn.myanimelist.net/images/anime/5/73199l.jpg"
+                ),
+                episodes = 24,
+                airedEpisodes = 24,
+                status = "FINISHED",
+                averageScore = 90,
+                seasonYear = 2011,
+                format = "TV",
+                genres = listOf("Drama", "Sci-Fi", "Suspense"),
+                studiosList = listOf("White Fox")
             )
         )
     }
