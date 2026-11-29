@@ -1,13 +1,22 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -102,9 +111,32 @@ fun RankBadge(
     val fontSize = if (compact) 10.5.sp else 12.sp
     val maxPillWidth = if (compact) 185.dp else 235.dp
 
+    val reducedMotion = rememberReducedMotion()
+    val badgeScale = remember(rank.id, compact) { Animatable(if (reducedMotion) 1f else 0.72f) }
+    val badgeAlpha = remember(rank.id, compact) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(rank.id, compact, reducedMotion) {
+        if (reducedMotion) {
+            badgeScale.snapTo(1f)
+            badgeAlpha.snapTo(1f)
+        } else {
+            badgeAlpha.animateTo(1f, tween(220))
+        }
+    }
+    LaunchedEffect(rank.id, compact, reducedMotion) {
+        if (!reducedMotion) {
+            badgeScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.62f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
     val pulseAlpha: Float
     val shimmerOffset: Float
-    if (rank.isElite) {
+    if (rank.isElite && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "eliteBadgeFX")
         val animatedPulse by transition.animateFloat(
             initialValue = 0.35f,
@@ -178,7 +210,9 @@ fun RankBadge(
     }
 
     Row(
-        modifier = modifier,
+        modifier = modifier
+            .scale(badgeScale.value)
+            .alpha(badgeAlpha.value),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -244,24 +278,30 @@ fun RankProgressCard(
     val nextTier = RankSystem.nextRank(progress.level)
     val accent = rank.accentColor
 
+    val reducedMotion = rememberReducedMotion()
+    var statsAppeared by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) {
+        statsAppeared = true
+    }
+
     val animatedProgress by animateFloatAsState(
-        targetValue = progress.percent,
-        animationSpec = tween(durationMillis = 850),
+        targetValue = if (statsAppeared) progress.percent else 0f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 850),
         label = "rankProgressFill"
     )
     val animatedAnime by animateIntAsState(
-        targetValue = animeCount,
-        animationSpec = tween(durationMillis = 800),
+        targetValue = if (statsAppeared) animeCount else 0,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 800),
         label = "animeCountAnim"
     )
     val animatedEpisodes by animateIntAsState(
-        targetValue = episodes,
-        animationSpec = tween(durationMillis = 800),
+        targetValue = if (statsAppeared) episodes else 0,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 800),
         label = "episodesCountAnim"
     )
     val animatedReviews by animateIntAsState(
-        targetValue = reviews,
-        animationSpec = tween(durationMillis = 800),
+        targetValue = if (statsAppeared) reviews else 0,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 800),
         label = "reviewsCountAnim"
     )
 

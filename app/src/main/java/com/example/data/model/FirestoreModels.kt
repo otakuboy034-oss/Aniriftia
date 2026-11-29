@@ -6,20 +6,37 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
-enum class WatchStatus(val label: String) {
-    WATCHING("Watching"),
-    COMPLETED("Completed"),
-    ON_HOLD("On Hold"),
-    PLANNING("Planning"),
-    DROPPED("Dropped");
+enum class WatchStatus(
+    val label: String,
+    val shortCode: String,
+    val statusKey: String
+) {
+    WATCHING("Watching", "w", "watching"),
+    COMPLETED("Completed", "c", "completed"),
+    ON_HOLD("On Hold", "o", "on_hold"),
+    PLANNING("Planning", "p", "planning"),
+    DROPPED("Dropped", "d", "dropped");
+
+    fun toCode(): String = shortCode
 
     companion object {
         fun fromRaw(raw: String?): WatchStatus = when (raw) {
             "PLAN_TO_WATCH" -> PLANNING
-            else -> entries.firstOrNull { it.name == raw } ?: WATCHING
+            else -> entries.firstOrNull { it.name.equals(raw, ignoreCase = true) || it.statusKey.equals(raw, ignoreCase = true) } ?: WATCHING
         }
+
+        fun fromCode(code: String?): WatchStatus? =
+            entries.firstOrNull { it.shortCode == code }
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class FavoriteAnime(
+    val id: Long = 0L,
+    val title: String = "",
+    val poster: String? = null
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -43,6 +60,11 @@ data class UserProfile(
     val rankVersion: Long = 0L,
     val lastNotifiedLevel: Long = 0L,
     val lastNotifiedRank: String = "",
+    val idx: Map<String, String> = emptyMap(),
+    val statusCnt: Map<String, Long> = emptyMap(),
+    val genreCnt: Map<String, Long> = emptyMap(),
+    val favAnime: List<FavoriteAnime> = emptyList(),
+    val statsMigrated: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -89,6 +111,9 @@ data class LeaderboardEntry(
     val reviews: Long = 0L,
     val verified: Boolean = false,
     val customTitle: String? = null,
+    val statusCnt: Map<String, Long> = emptyMap(),
+    val genreCnt: Map<String, Long> = emptyMap(),
+    val favAnime: List<FavoriteAnime> = emptyList(),
     val publicVisible: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -132,6 +157,14 @@ data class FollowingEntry(
 
 @Keep
 @IgnoreExtraProperties
+data class ReviewRatings(
+    val story: Double = 0.0,
+    val sound: Double = 0.0,
+    val art: Double = 0.0
+)
+
+@Keep
+@IgnoreExtraProperties
 data class CommunityPost(
     @DocumentId val id: String = "",
     val uid: String = "",
@@ -147,12 +180,22 @@ data class CommunityPost(
     val animeTitle: String? = null,
     val animeCoverUrl: String? = null,
     val rating: Long? = null,
+    val ratings: ReviewRatings? = null,
+    val score: Double? = null,
+    val spoiler: Boolean = false,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
     val publicVisible: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val editedAt: Timestamp? = null
 )
+
+fun formatRating1(value: Double): String {
+    val rounded = (kotlin.math.round(value * 10.0) / 10.0)
+    val asInt = rounded.toInt()
+    return if (rounded == asInt.toDouble()) asInt.toString() else String.format(java.util.Locale.US, "%.1f", rounded)
+}
 
 @Keep
 @IgnoreExtraProperties

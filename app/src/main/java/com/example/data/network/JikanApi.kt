@@ -14,8 +14,15 @@ import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
+data class JikanPagination(
+    @Json(name = "last_visible_page") val lastVisiblePage: Int = 1,
+    @Json(name = "has_next_page") val hasNextPage: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
 data class JikanListResponse<T>(
-    val data: List<T> = emptyList()
+    val data: List<T> = emptyList(),
+    val pagination: JikanPagination? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -119,6 +126,41 @@ data class AnimeCharacterItem(
     val favorites: Int
 )
 
+@JsonClass(generateAdapter = true)
+data class JikanStreamingLink(
+    val name: String? = null,
+    val url: String? = null
+)
+
+data class StreamingLink(
+    val name: String,
+    val url: String
+)
+
+data class JikanGenreOption(
+    val name: String,
+    val id: Int
+)
+
+object JikanGenres {
+    val ALL: List<JikanGenreOption> = listOf(
+        JikanGenreOption("All", 0),
+        JikanGenreOption("Action", 1),
+        JikanGenreOption("Adventure", 2),
+        JikanGenreOption("Comedy", 4),
+        JikanGenreOption("Drama", 8),
+        JikanGenreOption("Fantasy", 10),
+        JikanGenreOption("Horror", 14),
+        JikanGenreOption("Mystery", 7),
+        JikanGenreOption("Romance", 22),
+        JikanGenreOption("Sci-Fi", 24),
+        JikanGenreOption("Slice of Life", 36),
+        JikanGenreOption("Sports", 30),
+        JikanGenreOption("Supernatural", 37),
+        JikanGenreOption("Suspense", 41)
+    )
+}
+
 interface JikanApi {
     @GET("top/anime")
     suspend fun getTopAnime(
@@ -129,16 +171,24 @@ interface JikanApi {
 
     @GET("seasons/now")
     suspend fun getSeasonalNow(
-        @Query("limit") limit: Int = 20,
+        @Query("limit") limit: Int = 25,
+        @Query("sfw") sfw: Boolean = true
+    ): JikanListResponse<JikanAnimeDto>
+
+    @GET("seasons/upcoming")
+    suspend fun getSeasonalUpcoming(
+        @Query("limit") limit: Int = 25,
         @Query("sfw") sfw: Boolean = true
     ): JikanListResponse<JikanAnimeDto>
 
     @GET("anime")
     suspend fun searchAnime(
+        @Query("page") page: Int = 1,
         @Query("q") query: String? = null,
-        @Query("order_by") orderBy: String = "score",
-        @Query("sort") sort: String = "desc",
-        @Query("limit") limit: Int = 25,
+        @Query("genres") genres: Int? = null,
+        @Query("order_by") orderBy: String? = "members",
+        @Query("sort") sort: String? = "desc",
+        @Query("limit") limit: Int = 24,
         @Query("sfw") sfw: Boolean = true
     ): JikanListResponse<JikanAnimeDto>
 
@@ -151,6 +201,11 @@ interface JikanApi {
     suspend fun getAnimeCharacters(
         @Path("id") animeId: Int
     ): JikanListResponse<JikanCharacterWrapper>
+
+    @GET("anime/{id}/streaming")
+    suspend fun getAnimeStreaming(
+        @Path("id") animeId: Int
+    ): JikanListResponse<JikanStreamingLink>
 
     companion object {
         private const val BASE_URL = "https://api.jikan.moe/v4/"

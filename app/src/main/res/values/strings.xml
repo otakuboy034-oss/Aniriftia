@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AniTrack</string>
+    <string name="app_name">Aniriftia</string>
     <string name="sign_in_with_google">Sign in with Google</string>
-    <string name="cd_auth_hero">AniTrack community rank emblem showcase</string>
+    <string name="cd_auth_hero">Aniriftia winged mascot login showcase</string>
 </resources>

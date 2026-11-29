@@ -45,6 +45,25 @@ service cloud.firestore {
     }
 
     // --- Validation Helpers ---
+    function isValidFavAnimeItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'title']) &&
+        item.keys().hasOnly(['id', 'title', 'poster']) &&
+        item.id is int && item.id >= 1 &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 200 &&
+        (!('poster' in item) || item.poster == null || (item.poster is string && item.poster.size() <= 500));
+    }
+
+    function isValidFavAnimeList(arr) {
+      return arr is list &&
+        arr.size() <= 5 &&
+        (arr.size() < 1 || isValidFavAnimeItem(arr[0])) &&
+        (arr.size() < 2 || isValidFavAnimeItem(arr[1])) &&
+        (arr.size() < 3 || isValidFavAnimeItem(arr[2])) &&
+        (arr.size() < 4 || isValidFavAnimeItem(arr[3])) &&
+        (arr.size() < 5 || isValidFavAnimeItem(arr[4]));
+    }
+
     function isValidUserProfile(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
@@ -65,6 +84,11 @@ service cloud.firestore {
         (!('rankVersion' in data) || (data.rankVersion is int && data.rankVersion >= 0 && data.rankVersion <= 1000)) &&
         (!('lastNotifiedLevel' in data) || (data.lastNotifiedLevel is int && data.lastNotifiedLevel >= 0 && data.lastNotifiedLevel <= 1050)) &&
         (!('lastNotifiedRank' in data) || (data.lastNotifiedRank is string && data.lastNotifiedRank.size() <= 40)) &&
+        (!('idx' in data) || (data.idx is map && data.idx.size() <= 20000)) &&
+        (!('statusCnt' in data) || (data.statusCnt is map && data.statusCnt.size() <= 10)) &&
+        (!('genreCnt' in data) || (data.genreCnt is map && data.genreCnt.size() <= 60)) &&
+        (!('favAnime' in data) || isValidFavAnimeList(data.favAnime)) &&
+        (!('statsMigrated' in data) || data.statsMigrated is bool) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -99,6 +123,9 @@ service cloud.firestore {
         data.reviews is int && data.reviews >= 0 && data.reviews <= 50000 &&
         data.verified is bool &&
         (!('customTitle' in data) || (data.customTitle is string && data.customTitle.size() <= 50)) &&
+        (!('statusCnt' in data) || (data.statusCnt is map && data.statusCnt.size() <= 10)) &&
+        (!('genreCnt' in data) || (data.genreCnt is map && data.genreCnt.size() <= 60)) &&
+        (!('favAnime' in data) || isValidFavAnimeList(data.favAnime)) &&
         data.publicVisible is bool &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -126,6 +153,19 @@ service cloud.firestore {
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function okRating(r) {
+      return r is number && r >= 0 && r <= 10;
+    }
+
+    function okRatingsMap(m) {
+      return m is map &&
+        m.keys().hasAll(['story', 'sound', 'art']) &&
+        m.keys().hasOnly(['story', 'sound', 'art']) &&
+        okRating(m.story) &&
+        okRating(m.sound) &&
+        okRating(m.art);
+    }
+
     function isValidPost(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
@@ -139,12 +179,16 @@ service cloud.firestore {
         (!('animeId' in data) || (data.animeId is int && data.animeId >= 1)) &&
         (!('animeTitle' in data) || (data.animeTitle is string && data.animeTitle.size() >= 1 && data.animeTitle.size() <= 200)) &&
         (!('animeCoverUrl' in data) || (data.animeCoverUrl is string && data.animeCoverUrl.size() <= 500)) &&
-        (!('rating' in data) || (data.rating is int && data.rating >= 1 && data.rating <= 10)) &&
+        (!('rating' in data) || (data.rating is int && data.rating >= 0 && data.rating <= 10)) &&
+        (!('ratings' in data) || okRatingsMap(data.ratings)) &&
+        (!('score' in data) || okRating(data.score)) &&
+        (!('spoiler' in data) || data.spoiler is bool) &&
         data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000 &&
         data.commentsCount is int && data.commentsCount >= 0 && data.commentsCount <= 1000000 &&
         data.publicVisible is bool &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
+        data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        (!('editedAt' in data) || (data.editedAt is timestamp && data.editedAt <= request.time));
     }
 
     function isValidComment(data) {
@@ -196,24 +240,24 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         !('email' in incoming()) &&
         incoming().keys().hasAll(['uid', 'displayName', 'role', 'banned', 'verified', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'role', 'banned', 'verified', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'role', 'banned', 'verified', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'idx', 'statusCnt', 'genreCnt', 'favAnime', 'statsMigrated', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming()) &&
         (isAdmin() || (incoming().role == 'user' && incoming().banned == false && incoming().verified == false));
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        (!('email' in incoming()) || ('email' in existing() && incoming().email == existing().email)) &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'banned', 'verified', 'customTitle', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'updatedAt'])) ||
+          isAdmin() ||
           (isOwner(userId) &&
             incoming().role == existing().role &&
             incoming().banned == existing().banned &&
-            incoming().verified == existing().verified &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'customTitle', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'updatedAt']))
-        );
+            incoming().verified == existing().verified)
+        ) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        (!('email' in incoming()) || ('email' in existing() && incoming().email == existing().email)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'banned', 'verified', 'customTitle', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'email', 'animeCount', 'episodes', 'reviews', 'level', 'prestige', 'rankVersion', 'lastNotifiedLevel', 'lastNotifiedRank', 'idx', 'statusCnt', 'genreCnt', 'favAnime', 'statsMigrated', 'updatedAt']) &&
+        isValidUserProfile(incoming());
 
       allow delete: if isValidId(userId) && isAdmin();
 
@@ -281,21 +325,21 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().publicVisible == true &&
         incoming().keys().hasAll(['uid', 'displayName', 'level', 'prestige', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'publicVisible', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'level', 'prestige', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'customTitle', 'publicVisible', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'level', 'prestige', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'customTitle', 'statusCnt', 'genreCnt', 'favAnime', 'publicVisible', 'updatedAt']) &&
         isValidLeaderboardEntry(incoming()) &&
         (isAdmin() || incoming().verified == false);
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
-        isValidLeaderboardEntry(incoming()) &&
-        incoming().uid == existing().uid &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'level', 'prestige', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'customTitle', 'publicVisible', 'updatedAt'])) ||
+          isAdmin() ||
           (isOwner(userId) &&
             incoming().verified == existing().verified &&
-            incoming().publicVisible == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'level', 'prestige', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'customTitle', 'updatedAt']))
-        );
+            incoming().publicVisible == true)
+        ) &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameKey', 'nameSet', 'photoUrl', 'bio', 'level', 'prestige', 'rankLabel', 'animeCount', 'episodes', 'reviews', 'verified', 'customTitle', 'statusCnt', 'genreCnt', 'favAnime', 'publicVisible', 'updatedAt']) &&
+        isValidLeaderboardEntry(incoming());
 
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
@@ -365,7 +409,7 @@ service cloud.firestore {
     // --- 5. Community Feed Posts, Likes & Comments ---
     match /posts/{postId} {
       allow get: if isValidId(postId) && isSignedIn() && (resource == null || existing().publicVisible == true);
-      allow list: if isSignedIn() && existing().publicVisible == true;
+      allow list: if isSignedIn();
 
       allow create: if isSignedIn() &&
         isValidId(postId) &&
@@ -374,21 +418,41 @@ service cloud.firestore {
         incoming().likesCount == 0 &&
         incoming().commentsCount == 0 &&
         incoming().keys().hasAll(['uid', 'authorName', 'authorLevel', 'authorPrestige', 'authorRankLabel', 'authorVerified', 'type', 'text', 'likesCount', 'commentsCount', 'publicVisible', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'authorName', 'authorPhotoUrl', 'authorLevel', 'authorPrestige', 'authorRankLabel', 'authorVerified', 'type', 'text', 'animeId', 'animeTitle', 'animeCoverUrl', 'rating', 'likesCount', 'commentsCount', 'publicVisible', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'authorName', 'authorPhotoUrl', 'authorLevel', 'authorPrestige', 'authorRankLabel', 'authorVerified', 'type', 'text', 'animeId', 'animeTitle', 'animeCoverUrl', 'rating', 'ratings', 'score', 'spoiler', 'likesCount', 'commentsCount', 'publicVisible', 'createdAt', 'updatedAt']) &&
         isValidPost(incoming()) &&
+        (
+          incoming().type != 'review' ||
+          !('ratings' in incoming()) ||
+          (
+            'animeId' in incoming() &&
+            'score' in incoming() &&
+            'spoiler' in incoming() &&
+            incoming().text.size() >= 10 &&
+            postId == 'r_' + request.auth.uid + '_' + string(incoming().animeId)
+          )
+        ) &&
         (isAdmin() || incoming().authorVerified == false);
 
       allow update: if isSignedIn() &&
         isValidId(postId) &&
         isValidPost(incoming()) &&
         incoming().uid == existing().uid &&
+        incoming().type == existing().type &&
         incoming().createdAt == existing().createdAt &&
         incoming().publicVisible == true &&
+        (
+          !('animeId' in existing()) ||
+          incoming().animeId == existing().animeId
+        ) &&
+        (
+          !('ratings' in incoming()) ||
+          incoming().text.size() >= 10
+        ) &&
         (
           isAdmin() ||
           (existing().uid == request.auth.uid &&
             incoming().authorVerified == existing().authorVerified &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'rating', 'authorLevel', 'authorPrestige', 'authorRankLabel', 'authorName', 'authorPhotoUrl', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'rating', 'ratings', 'score', 'spoiler', 'authorLevel', 'authorPrestige', 'authorRankLabel', 'authorName', 'authorPhotoUrl', 'editedAt', 'updatedAt'])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
             (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&

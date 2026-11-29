@@ -23,6 +23,11 @@
         "rankVersion": { "type": "integer", "description": "Rank system schema version for silent cross-device migration." },
         "lastNotifiedLevel": { "type": "integer", "description": "Last level celebrated on client." },
         "lastNotifiedRank": { "type": "string", "description": "Last rank ID celebrated on client." },
+        "idx": { "type": "object", "description": "Compact animeId -> status short-code map (w/c/o/p/d)." },
+        "statusCnt": { "type": "object", "description": "Watchlist counts grouped by status key." },
+        "genreCnt": { "type": "object", "description": "Completed anime counts grouped by genre." },
+        "favAnime": { "type": "array", "description": "Up to 5 user-selected Top 5 favorite anime items." },
+        "statsMigrated": { "type": "boolean", "description": "Whether subcollection stats counters have been backfilled." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -76,6 +81,9 @@
         "reviews": { "type": "integer" },
         "verified": { "type": "boolean" },
         "customTitle": { "type": "string" },
+        "statusCnt": { "type": "object", "description": "Public watchlist counts grouped by status key." },
+        "genreCnt": { "type": "object", "description": "Public completed anime counts grouped by genre." },
+        "favAnime": { "type": "array", "description": "Up to 5 Top 5 favorite anime items." },
         "publicVisible": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -126,7 +134,7 @@
     },
     "CommunityPost": {
       "title": "CommunityPost",
-      "description": "Community feed post (text post or anime review with score).",
+      "description": "Community feed post or structured anime review (Story/Sound/Art sliders, overall score, spoiler flag).",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
@@ -142,11 +150,15 @@
         "animeTitle": { "type": "string" },
         "animeCoverUrl": { "type": "string" },
         "rating": { "type": "integer" },
+        "ratings": { "type": "object", "description": "Story, sound, and art ratings (0..10)." },
+        "score": { "type": "number", "description": "Computed overall average score (0.0..10.0)." },
+        "spoiler": { "type": "boolean", "description": "Whether the review text contains spoilers." },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },
         "publicVisible": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "authorName", "authorLevel", "authorPrestige", "authorRankLabel", "authorVerified", "type", "text", "likesCount", "commentsCount", "publicVisible", "createdAt", "updatedAt"]
     },

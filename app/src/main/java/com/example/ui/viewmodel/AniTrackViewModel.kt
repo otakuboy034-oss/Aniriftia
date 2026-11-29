@@ -19,10 +19,12 @@ import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListMedia
 import com.example.data.network.AnimeCharacterItem
+import com.example.data.network.StreamingLink
 import com.example.data.repository.AniTrackRepository
 import com.example.domain.RankSystem
 import com.example.ui.components.encodeAvatarUriToDataUrl
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -59,6 +62,35 @@ data class UsernameDialogState(
     val errorMessage: String? = null
 )
 
+data class BrowseUiState(
+    val items: List<AniListMedia> = emptyList(),
+    val query: String = "",
+    val selectedGenreId: Int = 0,
+    val nextPage: Int = 1,
+    val hasMore: Boolean = false,
+    val isInitialLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class WatchlistPageUiState(
+    val selectedFilter: WatchStatus? = null,
+    val items: List<WatchlistEntry> = emptyList(),
+    val hasMore: Boolean = false,
+    val isInitialLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class PublicWatchlistPageUiState(
+    val targetUid: String = "",
+    val items: List<WatchlistEntry> = emptyList(),
+    val hasMore: Boolean = false,
+    val isInitialLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null
+)
+
 class AniTrackViewModel(
     private val repository: AniTrackRepository,
     private val currentUserId: String,
@@ -80,10 +112,19 @@ class AniTrackViewModel(
         .catch { emit(unwrapStreamError(it, "Failed to load profile")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
-    val watchlistState: StateFlow<UiState<List<WatchlistEntry>>> = repository.observeWatchlist(currentUserId)
+    val continueWatchingState: StateFlow<UiState<List<WatchlistEntry>>> = repository.observeContinueWatching(currentUserId)
         .map<List<WatchlistEntry>, UiState<List<WatchlistEntry>>> { UiState.Success(it) }
-        .catch { emit(unwrapStreamError(it, "Failed to load watchlist")) }
+        .catch { emit(unwrapStreamError(it, "Failed to load continue watching")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    private val _myWatchlistPageState = MutableStateFlow(WatchlistPageUiState())
+    val myWatchlistPageState: StateFlow<WatchlistPageUiState> = _myWatchlistPageState.asStateFlow()
+
+    private val _publicWatchlistPageState = MutableStateFlow(PublicWatchlistPageUiState())
+    val publicWatchlistPageState: StateFlow<PublicWatchlistPageUiState> = _publicWatchlistPageState.asStateFlow()
+
+    private val _selectedAnimeEntry = MutableStateFlow<WatchlistEntry?>(null)
+    val selectedAnimeEntry: StateFlow<WatchlistEntry?> = _selectedAnimeEntry.asStateFlow()
 
     val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> = repository.observeLeaderboard(currentUserId)
         .map<List<LeaderboardEntry>, UiState<List<LeaderboardEntry>>> { UiState.Success(it) }
@@ -127,27 +168,30 @@ class AniTrackViewModel(
         MutableStateFlow<UiState<List<UserProfile>>>(UiState.Success(emptyList())).asStateFlow()
     }
 
-    // --- Home & Browse Anime Catalog (Jikan v4 + AniList fallback) ---
-    private val _trendingState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
-    val trendingState: StateFlow<UiState<List<AniListMedia>>> = _trendingState.asStateFlow()
+    // --- Home 4-Row Catalog (6h Cache) + Paginated Jikan Browse ---
+    private val _airingState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
+    val airingState: StateFlow<UiState<List<AniListMedia>>> = _airingState.asStateFlow()
+
+    private val _popularState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
+    val popularState: StateFlow<UiState<List<AniListMedia>>> = _popularState.asStateFlow()
 
     private val _topRatedState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
     val topRatedState: StateFlow<UiState<List<AniListMedia>>> = _topRatedState.asStateFlow()
 
-    private val _browseState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
-    val browseState: StateFlow<UiState<List<AniListMedia>>> = _browseState.asStateFlow()
+    private val _upcomingState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
+    val upcomingState: StateFlow<UiState<List<AniListMedia>>> = _upcomingState.asStateFlow()
 
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-    private val _selectedGenre = MutableStateFlow("All")
-    val selectedGenre: StateFlow<String> = _selectedGenre.asStateFlow()
+    private val _browseUiState = MutableStateFlow(BrowseUiState())
+    val browseUiState: StateFlow<BrowseUiState> = _browseUiState.asStateFlow()
 
     private val _selectedMedia = MutableStateFlow<AniListMedia?>(null)
     val selectedMedia: StateFlow<AniListMedia?> = _selectedMedia.asStateFlow()
 
     private val _charactersState = MutableStateFlow<UiState<List<AnimeCharacterItem>>>(UiState.Success(emptyList()))
     val charactersState: StateFlow<UiState<List<AnimeCharacterItem>>> = _charactersState.asStateFlow()
+
+    private val _streamingLinksState = MutableStateFlow<UiState<List<StreamingLink>>>(UiState.Success(emptyList()))
+    val streamingLinksState: StateFlow<UiState<List<StreamingLink>>> = _streamingLinksState.asStateFlow()
 
     private val _selectedPublicUser = MutableStateFlow<LeaderboardEntry?>(null)
     val selectedPublicUser: StateFlow<LeaderboardEntry?> = _selectedPublicUser.asStateFlow()
@@ -174,10 +218,20 @@ class AniTrackViewModel(
     private var lastHandledRankStateKey: String? = null
     private var rankStateWriteInFlight = false
     private var welcomeShownForSession = false
+    private var browseSeq: Long = 0L
+    private val seenBrowseIds = mutableSetOf<Int>()
+    private var myWatchlistCursor: DocumentSnapshot? = null
+    private var myWatchlistSeq: Long = 0L
+    private val seenMyWatchlistIds = mutableSetOf<Long>()
+    private var publicWatchlistCursor: DocumentSnapshot? = null
+    private var publicWatchlistSeq: Long = 0L
+    private val seenPublicWatchlistIds = mutableSetOf<Long>()
 
     init {
         bootstrapSession()
-        loadInitialCatalog()
+        loadMyWatchlist(reset = true)
+        loadInitialCatalog(force = false)
+        loadBrowse(reset = true)
         observeRankChanges()
     }
 
@@ -194,6 +248,17 @@ class AniTrackViewModel(
                         )
                     }
                     checkRankAndLevel(bootstrap.profile)
+                    if (!bootstrap.profile.statsMigrated) {
+                        if (bootstrap.profile.animeCount > 0L || bootstrap.profile.episodes > 0L) {
+                            _toastMessage.value = "Upgrading your list…"
+                        }
+                        repository.migrateStatsCountersIfNeeded(user.uid)
+                            .onSuccess { migratedExisting ->
+                                if (migratedExisting) {
+                                    loadMyWatchlist(reset = true)
+                                }
+                            }
+                    }
                     if (bootstrap.isNewUser || !bootstrap.profile.nameSet) {
                         delay(2900)
                         if (_usernameDialogState.value == null) {
@@ -362,69 +427,230 @@ class AniTrackViewModel(
         }
     }
 
-    fun loadInitialCatalog() {
+    fun loadInitialCatalog(force: Boolean = false) {
         viewModelScope.launch {
-            _trendingState.value = UiState.Loading
+            _airingState.value = UiState.Loading
+            _popularState.value = UiState.Loading
             _topRatedState.value = UiState.Loading
-            _browseState.value = UiState.Loading
+            _upcomingState.value = UiState.Loading
 
-            val trending = repository.fetchTopAnime(filter = "airing", limit = 20)
-            _trendingState.value = trending.fold(
-                onSuccess = { UiState.Success(it) },
-                onFailure = { UiState.Error(it.localizedMessage ?: "Failed to load trending anime") }
-            )
-
-            // Gentle pacing for Jikan API 3 req/sec limit
-            delay(380)
-            val top = repository.fetchTopAnime(filter = null, limit = 25)
-            _topRatedState.value = top.fold(
-                onSuccess = { list ->
-                    _browseState.value = UiState.Success(list)
-                    UiState.Success(list)
-                },
-                onFailure = { err ->
-                    _browseState.value = trending.fold(
-                        onSuccess = { UiState.Success(it) },
-                        onFailure = { UiState.Error(err.localizedMessage ?: "Could not load catalog") }
-                    )
-                    UiState.Error(err.localizedMessage ?: "Failed to load top anime")
+            repository.fetchHomeRows(prefs = rankPrefs, force = force)
+                .onSuccess { rows ->
+                    if (rows.isEmpty) {
+                        val err = UiState.Error("Failed to load anime catalog")
+                        _airingState.value = err
+                        _popularState.value = err
+                        _topRatedState.value = err
+                        _upcomingState.value = err
+                    } else {
+                        _airingState.value = UiState.Success(rows.airing)
+                        _popularState.value = UiState.Success(rows.popular)
+                        _topRatedState.value = UiState.Success(rows.top)
+                        _upcomingState.value = UiState.Success(rows.upcoming)
+                    }
                 }
-            )
+                .onFailure { err ->
+                    val errState = UiState.Error(err.localizedMessage ?: "Failed to load catalog")
+                    _airingState.value = errState
+                    _popularState.value = errState
+                    _topRatedState.value = errState
+                    _upcomingState.value = errState
+                }
         }
     }
 
     fun updateSearchQuery(newQuery: String) {
-        _searchQuery.value = newQuery
+        _browseUiState.update { it.copy(query = newQuery) }
     }
 
-    fun selectGenre(genre: String) {
-        _selectedGenre.value = genre
+    fun selectGenre(genreId: Int) {
+        val current = _browseUiState.value
+        if (current.selectedGenreId == genreId && current.items.isNotEmpty() && current.errorMessage == null) {
+            return
+        }
+        _browseUiState.update { it.copy(selectedGenreId = genreId) }
+        loadBrowse(reset = true)
     }
 
-    fun searchBrowse(query: String = _searchQuery.value) {
-        _searchQuery.value = query
-        _browseState.value = UiState.Loading
-        viewModelScope.launch {
-            val res = if (query.isBlank()) {
-                repository.fetchTopAnime(filter = null, limit = 25)
-            } else {
-                repository.searchAnime(query = query, limit = 25)
+    fun searchBrowse(query: String = _browseUiState.value.query) {
+        _browseUiState.update { it.copy(query = query) }
+        loadBrowse(reset = true)
+    }
+
+    fun loadMoreBrowse() {
+        val state = _browseUiState.value
+        if (state.isInitialLoading || state.isLoadingMore || !state.hasMore) return
+        loadBrowse(reset = false)
+    }
+
+    private fun loadBrowse(reset: Boolean) {
+        val reqSeq = ++browseSeq
+        val snapshot = _browseUiState.value
+        val targetPage = if (reset) 1 else snapshot.nextPage
+
+        if (reset) {
+            seenBrowseIds.clear()
+            _browseUiState.update {
+                it.copy(
+                    isInitialLoading = true,
+                    isLoadingMore = false,
+                    errorMessage = null,
+                    nextPage = 1
+                )
             }
-            _browseState.value = res.fold(
-                onSuccess = { UiState.Success(it) },
-                onFailure = { UiState.Error(it.localizedMessage ?: "Could not search anime") }
+        } else {
+            _browseUiState.update {
+                it.copy(
+                    isLoadingMore = true,
+                    errorMessage = null
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            val res = repository.fetchBrowsePage(
+                query = snapshot.query,
+                genreId = snapshot.selectedGenreId,
+                page = targetPage,
+                limit = 24
             )
+            if (reqSeq != browseSeq) return@launch
+
+            res.onSuccess { pageRes ->
+                val freshItems = pageRes.items.filter { seenBrowseIds.add(it.id) }
+                val combined = if (reset) freshItems else _browseUiState.value.items + freshItems
+                _browseUiState.update {
+                    it.copy(
+                        items = combined,
+                        nextPage = targetPage + 1,
+                        hasMore = pageRes.hasNextPage,
+                        isInitialLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure {
+                if (reset) {
+                    _browseUiState.update {
+                        it.copy(
+                            items = emptyList(),
+                            hasMore = false,
+                            isInitialLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = "Check your connection and try again"
+                        )
+                    }
+                } else {
+                    _browseUiState.update { it.copy(isLoadingMore = false) }
+                    _toastMessage.value = "Load failed ⚠️"
+                }
+            }
+        }
+    }
+
+    fun selectWatchlistFilter(status: WatchStatus?) {
+        val current = _myWatchlistPageState.value
+        if (current.selectedFilter == status && !current.isInitialLoading && current.errorMessage == null) {
+            return
+        }
+        _myWatchlistPageState.update { it.copy(selectedFilter = status) }
+        loadMyWatchlist(reset = true)
+    }
+
+    fun loadMoreMyWatchlist() {
+        val state = _myWatchlistPageState.value
+        if (state.isInitialLoading || state.isLoadingMore || !state.hasMore) return
+        loadMyWatchlist(reset = false)
+    }
+
+    fun retryMyWatchlist() {
+        loadMyWatchlist(reset = true)
+    }
+
+    private fun loadMyWatchlist(reset: Boolean) {
+        val reqSeq = ++myWatchlistSeq
+        val filter = _myWatchlistPageState.value.selectedFilter
+        val cursor = if (reset) null else myWatchlistCursor
+        if (reset) {
+            myWatchlistCursor = null
+            seenMyWatchlistIds.clear()
+            _myWatchlistPageState.update {
+                it.copy(
+                    isInitialLoading = true,
+                    isLoadingMore = false,
+                    errorMessage = null
+                )
+            }
+        } else {
+            _myWatchlistPageState.update {
+                it.copy(
+                    isLoadingMore = true,
+                    errorMessage = null
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            val res = repository.fetchMyWatchlistPage(
+                userId = currentUserId,
+                status = filter,
+                lastDoc = cursor,
+                pageSize = 24
+            )
+            if (reqSeq != myWatchlistSeq) return@launch
+
+            res.onSuccess { pageRes ->
+                myWatchlistCursor = pageRes.lastSnapshot
+                val freshItems = pageRes.items.filter { seenMyWatchlistIds.add(it.animeId) }
+                val combined = if (reset) freshItems else _myWatchlistPageState.value.items + freshItems
+                _myWatchlistPageState.update {
+                    it.copy(
+                        items = combined,
+                        hasMore = pageRes.hasMore,
+                        isInitialLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                if (reset) {
+                    _myWatchlistPageState.update {
+                        it.copy(
+                            items = emptyList(),
+                            hasMore = false,
+                            isInitialLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = err.localizedMessage ?: "Failed to load watchlist"
+                        )
+                    }
+                } else {
+                    _myWatchlistPageState.update { it.copy(isLoadingMore = false) }
+                    _toastMessage.value = "Failed to load more"
+                }
+            }
         }
     }
 
     fun selectMedia(media: AniListMedia?) {
         _selectedMedia.value = media
         if (media == null) {
+            _selectedAnimeEntry.value = null
             _charactersState.value = UiState.Success(emptyList())
+            _streamingLinksState.value = UiState.Success(emptyList())
             return
         }
+        val seedEntry = (continueWatchingState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.animeId.toInt() == media.id }
+            ?: _myWatchlistPageState.value.items.firstOrNull { it.animeId.toInt() == media.id }
+        _selectedAnimeEntry.value = seedEntry
         _charactersState.value = UiState.Loading
+        _streamingLinksState.value = UiState.Loading
         viewModelScope.launch {
+            repository.fetchMyWatchlistEntry(currentUserId, media.id).onSuccess { entry ->
+                if (_selectedMedia.value?.id == media.id) {
+                    _selectedAnimeEntry.value = entry
+                }
+            }
             if (media.description.isNullOrBlank() || media.studiosList.isEmpty()) {
                 repository.fetchAnimeById(media.id).onSuccess { fullMedia ->
                     if (_selectedMedia.value?.id == media.id) {
@@ -439,15 +665,104 @@ class AniTrackViewModel(
                     onFailure = { UiState.Success(emptyList()) }
                 )
             }
+            delay(350)
+            if (_selectedMedia.value?.id == media.id) {
+                val streamsRes = repository.fetchAnimeStreamingLinks(media.id)
+                if (_selectedMedia.value?.id == media.id) {
+                    _streamingLinksState.value = streamsRes.fold(
+                        onSuccess = { UiState.Success(it) },
+                        onFailure = { UiState.Success(emptyList()) }
+                    )
+                }
+            }
         }
     }
 
     fun openPublicProfile(user: LeaderboardEntry?) {
         _selectedPublicUser.value = user
+        if (user == null) {
+            publicWatchlistSeq++
+            publicWatchlistCursor = null
+            seenPublicWatchlistIds.clear()
+            _publicWatchlistPageState.value = PublicWatchlistPageUiState()
+        } else {
+            loadPublicWatchlist(targetUid = user.uid, reset = true)
+        }
     }
 
-    fun observePublicWatchlist(targetUid: String): Flow<List<WatchlistEntry>> =
-        repository.observePublicWatchlist(targetUid, currentUserId).catch { emit(emptyList()) }
+    fun loadMorePublicWatchlist() {
+        val state = _publicWatchlistPageState.value
+        if (state.targetUid.isBlank() || state.isInitialLoading || state.isLoadingMore || !state.hasMore) return
+        loadPublicWatchlist(targetUid = state.targetUid, reset = false)
+    }
+
+    fun retryPublicWatchlist() {
+        val targetUid = _publicWatchlistPageState.value.targetUid
+        if (targetUid.isNotBlank()) {
+            loadPublicWatchlist(targetUid = targetUid, reset = true)
+        }
+    }
+
+    private fun loadPublicWatchlist(targetUid: String, reset: Boolean) {
+        val reqSeq = ++publicWatchlistSeq
+        val cursor = if (reset) null else publicWatchlistCursor
+        if (reset) {
+            publicWatchlistCursor = null
+            seenPublicWatchlistIds.clear()
+            _publicWatchlistPageState.value = PublicWatchlistPageUiState(
+                targetUid = targetUid,
+                isInitialLoading = true
+            )
+        } else {
+            _publicWatchlistPageState.update {
+                it.copy(
+                    isLoadingMore = true,
+                    errorMessage = null
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            val res = repository.fetchPublicWatchlistPage(
+                targetUid = targetUid,
+                lastDoc = cursor,
+                pageSize = 24
+            )
+            if (reqSeq != publicWatchlistSeq) return@launch
+
+            res.onSuccess { pageRes ->
+                publicWatchlistCursor = pageRes.lastSnapshot
+                val freshItems = pageRes.items.filter { seenPublicWatchlistIds.add(it.animeId) }
+                val combined = if (reset) freshItems else _publicWatchlistPageState.value.items + freshItems
+                _publicWatchlistPageState.update {
+                    it.copy(
+                        targetUid = targetUid,
+                        items = combined,
+                        hasMore = pageRes.hasMore,
+                        isInitialLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                if (reset) {
+                    _publicWatchlistPageState.update {
+                        it.copy(
+                            targetUid = targetUid,
+                            items = emptyList(),
+                            hasMore = false,
+                            isInitialLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = err.localizedMessage ?: "Failed to load list"
+                        )
+                    }
+                } else {
+                    _publicWatchlistPageState.update { it.copy(isLoadingMore = false) }
+                    _toastMessage.value = "Failed to load more"
+                }
+            }
+        }
+    }
 
     fun observePublicFavorites(targetUid: String): Flow<List<FavoriteCharacter>> =
         repository.observeFavorites(targetUid, currentUserId).catch { emit(emptyList()) }
@@ -460,6 +775,9 @@ class AniTrackViewModel(
 
     fun observePostComments(postId: String): Flow<List<PostComment>> =
         repository.observePostComments(postId, currentUserId).catch { emit(emptyList()) }
+
+    fun observeAnimeReviews(animeId: Int): Flow<List<CommunityPost>> =
+        repository.observeAnimeReviews(animeId, currentUserId).catch { emit(emptyList()) }
 
     fun clearToast() {
         _toastMessage.value = null
@@ -486,6 +804,39 @@ class AniTrackViewModel(
                 score = score,
                 genres = genres
             ).onSuccess {
+                val updatedEntry = WatchlistEntry(
+                    id = animeId.toString(),
+                    userId = currentUserId,
+                    animeId = animeId.toLong(),
+                    title = title.trim().ifBlank { "Untitled Anime" }.take(200),
+                    coverUrl = coverUrl?.take(500),
+                    status = status.name,
+                    episodesWatched = episodesWatched.coerceIn(0, 5000).toLong(),
+                    totalEpisodes = totalEpisodes.coerceIn(0, 5000).toLong(),
+                    score = score.coerceIn(0, 10).toLong(),
+                    genres = genres.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(10),
+                    publicVisible = true
+                )
+                if (_selectedMedia.value?.id == animeId) {
+                    _selectedAnimeEntry.value = updatedEntry
+                }
+                seenMyWatchlistIds.add(animeId.toLong())
+                _myWatchlistPageState.update { state ->
+                    val matchesFilter = state.selectedFilter == null || state.selectedFilter == status
+                    val without = state.items.filterNot { it.animeId.toInt() == animeId }
+                    val nextItems = if (matchesFilter) {
+                        val existingIdx = state.items.indexOfFirst { it.animeId.toInt() == animeId }
+                        if (existingIdx >= 0) {
+                            state.items.toMutableList().apply { set(existingIdx, updatedEntry) }
+                        } else {
+                            listOf(updatedEntry) + without
+                        }
+                    } else {
+                        seenMyWatchlistIds.remove(animeId.toLong())
+                        without
+                    }
+                    state.copy(items = nextItems)
+                }
                 _toastMessage.value = "Updated \"$title\" • Rank synced!"
             }.onFailure { e ->
                 _toastMessage.value = e.localizedMessage ?: "Failed to update watchlist"
@@ -517,8 +868,29 @@ class AniTrackViewModel(
     fun removeFromWatchlist(animeId: Int) {
         viewModelScope.launch {
             repository.removeWatchlistItem(animeId)
-                .onSuccess { _toastMessage.value = "Removed from My List" }
+                .onSuccess {
+                    if (_selectedMedia.value?.id == animeId) {
+                        _selectedAnimeEntry.value = null
+                    }
+                    seenMyWatchlistIds.remove(animeId.toLong())
+                    _myWatchlistPageState.update { state ->
+                        state.copy(items = state.items.filterNot { it.animeId.toInt() == animeId })
+                    }
+                    _toastMessage.value = "Removed from My List"
+                }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to remove item" }
+        }
+    }
+
+    fun toggleFavoriteAnime(media: AniListMedia) {
+        viewModelScope.launch {
+            repository.toggleFavoriteAnime(media)
+                .onSuccess { added ->
+                    _toastMessage.value = if (added) "Added to Top 5 ⭐" else "Removed from Top 5"
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Top 5 is full. Remove one first."
+                }
         }
     }
 
@@ -564,6 +936,36 @@ class AniTrackViewModel(
             repository.createPost(profile, type, text, animeId, animeTitle, animeCoverUrl, rating)
                 .onSuccess { _toastMessage.value = "Published to Community Feed!" }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to publish post" }
+        }
+    }
+
+    fun submitAnimeReview(
+        profile: UserProfile,
+        animeId: Int,
+        animeTitle: String,
+        animeCoverUrl: String?,
+        story: Double,
+        sound: Double,
+        art: Double,
+        text: String,
+        spoiler: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.submitAnimeReview(
+                profile = profile,
+                animeId = animeId,
+                animeTitle = animeTitle,
+                animeCoverUrl = animeCoverUrl,
+                story = story,
+                sound = sound,
+                art = art,
+                text = text,
+                spoiler = spoiler
+            ).onSuccess { isUpdate ->
+                _toastMessage.value = if (isUpdate) "Review updated ⭐" else "Review posted ⭐"
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to submit review"
+            }
         }
     }
 

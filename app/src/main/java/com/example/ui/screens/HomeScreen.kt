@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,14 +65,18 @@ import com.example.data.model.CatalogPick
 import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
+import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
+import com.example.data.network.AniListTitle
 import com.example.ui.components.RankProgressCard
+import com.example.ui.components.StatusBadgePill
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CosmicBg
 import com.example.ui.theme.MythicGold
 import com.example.ui.theme.NeonCyan
 import com.example.ui.viewmodel.UiState
+import java.util.Calendar
 
 private data class OfficialChannel(
     val name: String,
@@ -86,9 +94,12 @@ private val LEGAL_CHANNELS = listOf(
 @Composable
 fun HomeScreen(
     profile: UserProfile?,
-    trendingState: UiState<List<AniListMedia>>,
+    airingState: UiState<List<AniListMedia>>,
+    popularState: UiState<List<AniListMedia>>,
     topRatedState: UiState<List<AniListMedia>>,
-    watchlistState: UiState<List<WatchlistEntry>>,
+    upcomingState: UiState<List<AniListMedia>>,
+    continueWatchingState: UiState<List<WatchlistEntry>>,
+    statusByAnimeId: Map<String, String>,
     noticesState: UiState<List<AdminNotice>>,
     catalogPicksState: UiState<List<CatalogPick>>,
     appConfig: AppConfig?,
@@ -102,17 +113,30 @@ fun HomeScreen(
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
-    val featured = (trendingState as? UiState.Success)?.data?.firstOrNull()
-    val watchingList = (watchlistState as? UiState.Success)?.data
+    val topList = (topRatedState as? UiState.Success)?.data.orEmpty()
+    val airingList = (airingState as? UiState.Success)?.data.orEmpty()
+    val dayIndex = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH) % 10 }
+    val featured = topList.getOrNull(dayIndex) ?: topList.firstOrNull() ?: airingList.firstOrNull()
+
+    val watchingList = (continueWatchingState as? UiState.Success)?.data
         ?.filter { it.watchStatus == WatchStatus.WATCHING }
         .orEmpty()
+
+    val catalogRows = listOf(
+        "Airing Now" to airingState,
+        "Most Popular" to popularState,
+        "Top Rated" to topRatedState,
+        "Coming Soon" to upcomingState
+    )
+    val allRowsError = catalogRows.all { it.second is UiState.Error }
+    val allRowsLoading = catalogRows.all { it.second is UiState.Loading }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Featured Anime Hero Banner
+        // Daily Rotating Featured Anime Hero Banner
         item {
             Box(
                 modifier = Modifier
@@ -137,7 +161,7 @@ fun HomeScreen(
                 } else {
                     Image(
                         painter = painterResource(id = R.drawable.img_hero_banner),
-                        contentDescription = "AniTrack featured anime banner",
+                        contentDescription = "Aniriftia featured anime banner",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -161,7 +185,7 @@ fun HomeScreen(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = if (featured != null) "FEATURED AIRING" else "ANITRACK SOCIAL",
+                            text = if (featured != null) "TODAY'S FEATURED" else "ANIRIFTIA SOCIAL",
                             style = MaterialTheme.typography.labelMedium,
                             color = AccentViolet,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -305,8 +329,8 @@ fun HomeScreen(
                                     onAnimeClick(
                                         AniListMedia(
                                             id = entry.animeId.toInt(),
-                                            title = com.example.data.network.AniListTitle(english = entry.title),
-                                            coverImage = com.example.data.network.AniListCoverImage(
+                                            title = AniListTitle(english = entry.title),
+                                            coverImage = AniListCoverImage(
                                                 large = entry.coverUrl,
                                                 extraLarge = entry.coverUrl
                                             ),
@@ -322,24 +346,73 @@ fun HomeScreen(
             }
         }
 
-        // Trending Now Row
-        item {
-            AnimeHorizontalSection(
-                title = "Trending Now",
-                state = trendingState,
-                onAnimeClick = onAnimeClick,
-                onRetry = onRetryCatalog
-            )
-        }
-
-        // Top Rated Row
-        item {
-            AnimeHorizontalSection(
-                title = "Top Rated",
-                state = topRatedState,
-                onAnimeClick = onAnimeClick,
-                onRetry = onRetryCatalog
-            )
+        // 4-Row Home Catalog (~100 anime with 6h local cache)
+        when {
+            allRowsLoading -> {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = AccentViolet)
+                    }
+                }
+            }
+            allRowsError -> {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Could not load catalog",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Check your connection and try again",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Button(
+                                onClick = onRetryCatalog,
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentViolet)
+                            ) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                catalogRows.forEach { (rowTitle, rowState) ->
+                    val shouldRender = rowState !is UiState.Success || rowState.data.isNotEmpty()
+                    if (shouldRender) {
+                        item(key = "home_row_$rowTitle") {
+                            AnimeHorizontalSection(
+                                title = rowTitle,
+                                state = rowState,
+                                statusByAnimeId = statusByAnimeId,
+                                onAnimeClick = onAnimeClick,
+                                onRetry = onRetryCatalog
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Official Legal Channels
@@ -432,9 +505,14 @@ private fun ContinueWatchingCard(
     onIncrement: () -> Unit,
     onClick: () -> Unit
 ) {
-    val pct = if (entry.totalEpisodes > 0) {
+    val rawPct = if (entry.totalEpisodes > 0) {
         (entry.episodesWatched.toFloat() / entry.totalEpisodes.toFloat()).coerceIn(0f, 1f)
     } else 0.4f
+    val pct by animateFloatAsState(
+        targetValue = rawPct,
+        animationSpec = tween(durationMillis = 550),
+        label = "continueWatchingProgress"
+    )
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -487,7 +565,7 @@ private fun ContinueWatchingCard(
             Spacer(Modifier.width(6.dp))
             FilledTonalIconButton(
                 onClick = onIncrement,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Watch +1", tint = AccentViolet)
             }
@@ -499,6 +577,7 @@ private fun ContinueWatchingCard(
 private fun AnimeHorizontalSection(
     title: String,
     state: UiState<List<AniListMedia>>,
+    statusByAnimeId: Map<String, String>,
     onAnimeClick: (AniListMedia) -> Unit,
     onRetry: () -> Unit
 ) {
@@ -550,6 +629,7 @@ private fun AnimeHorizontalSection(
                     items(state.data, key = { "${title}_${it.id}" }) { media ->
                         AnimePosterTile(
                             media = media,
+                            watchStatus = WatchStatus.fromCode(statusByAnimeId[media.id.toString()]),
                             onClick = { onAnimeClick(media) },
                             modifier = Modifier.width(142.dp)
                         )
@@ -564,7 +644,8 @@ private fun AnimeHorizontalSection(
 fun AnimePosterTile(
     media: AniListMedia,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    watchStatus: WatchStatus? = null
 ) {
     Surface(
         modifier = modifier
@@ -595,6 +676,14 @@ fun AnimePosterTile(
                         )
                     )
             )
+            if (watchStatus != null) {
+                StatusBadgePill(
+                    status = watchStatus,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp)
+                )
+            }
             media.averageScore?.let { scorePct ->
                 Surface(
                     color = CosmicBg.copy(alpha = 0.85f),

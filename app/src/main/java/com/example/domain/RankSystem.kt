@@ -64,8 +64,8 @@ object RankSystem {
         RankTier(15, "master_2", "MASTER II", 381, 435, Color(0xFFFB923C), R.drawable.rank_15_master_2),
         RankTier(16, "legend_2", "LEGEND II", 436, 490, Color(0xFFFBBF24), R.drawable.rank_16_legend_2),
         RankTier(17, "grandmaster_1", "GRANDMASTER I", 491, 560, Color(0xFFF59E0B), R.drawable.rank_17_grandmaster_1),
-        RankTier(18, "mythic", "MYTHIC", 561, 640, Color(0xFF22D3EE), R.drawable.rank_18_mythic),
-        RankTier(19, "grandmaster_2", "GRANDMASTER II", 641, 730, Color(0xFFF59E0B), R.drawable.rank_19_grandmaster_2),
+        RankTier(18, "grandmaster_2", "GRANDMASTER II", 561, 640, Color(0xFFF59E0B), R.drawable.rank_19_grandmaster_2),
+        RankTier(19, "mythic", "MYTHIC", 641, 730, Color(0xFF22D3EE), R.drawable.rank_18_mythic),
         RankTier(20, "beyonder", "BEYONDER", 731, 830, Color(0xFFA855F7), R.drawable.rank_20_beyonder),
         RankTier(21, "archon", "ARCHON", 831, 940, Color(0xFFEF4444), R.drawable.rank_21_archon),
         RankTier(22, "otaku_god", "OTAKU GOD", 941, 1050, Color(0xFFFBBF24), R.drawable.rank_22_otaku_god)

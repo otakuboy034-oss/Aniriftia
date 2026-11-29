@@ -3,6 +3,9 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,12 +14,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,12 +38,13 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -47,14 +54,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,21 +75,31 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.example.data.model.FavoriteCharacter
+import com.example.data.model.CommunityPost
+import com.example.data.model.PostComment
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
+import com.example.data.model.formatRating1
 import com.example.data.network.AniListMedia
 import com.example.data.network.AnimeCharacterItem
+import com.example.data.network.StreamingLink
+import com.example.ui.components.PostCard
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CosmicBg
 import com.example.ui.theme.MythicGold
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -88,14 +108,29 @@ fun AnimeDetailDialog(
     media: AniListMedia,
     existingEntry: WatchlistEntry?,
     charactersState: UiState<List<AnimeCharacterItem>>,
+    streamingLinksState: UiState<List<StreamingLink>>,
+    reviewsFlow: Flow<List<CommunityPost>>,
     favoriteCharIds: Set<Int>,
+    isFavAnime: Boolean,
+    currentUserId: String,
+    isAdmin: Boolean,
+    observePostLiked: (String) -> Flow<Boolean>,
+    observePostComments: (String) -> Flow<List<PostComment>>,
     onDismiss: () -> Unit,
     onSaveWatchlist: (WatchStatus, Int, Int) -> Unit,
     onRemoveWatchlist: (Int) -> Unit,
+    onToggleFavoriteAnime: () -> Unit,
     onToggleFavoriteChar: (AnimeCharacterItem, Boolean) -> Unit,
-    onSubmitReview: (Int, String) -> Unit
+    onSubmitStructuredReview: (story: Double, sound: Double, art: Double, text: String, spoiler: Boolean) -> Unit,
+    onDeletePost: (String) -> Unit,
+    onToggleLike: (String, Boolean) -> Unit,
+    onAddComment: (String, String) -> Unit,
+    onDeleteComment: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val reducedMotion = rememberReducedMotion()
+
     var dirtyProgress by remember(media.id) { mutableStateOf(false) }
     var selectedStatus by remember(media.id) {
         mutableStateOf(existingEntry?.watchStatus ?: WatchStatus.WATCHING)
@@ -113,9 +148,30 @@ fun AnimeDetailDialog(
             score = existingEntry.score.toInt()
         }
     }
-    var showReviewBox by remember(media.id) { mutableStateOf(false) }
+
+    val reviews by reviewsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val mine = remember(reviews, currentUserId) {
+        reviews.firstOrNull { it.uid == currentUserId && it.ratings != null }
+    }
+
+    var dirtyReview by remember(media.id) { mutableStateOf(false) }
+    var storyScore by remember(media.id) { mutableFloatStateOf(7f) }
+    var soundScore by remember(media.id) { mutableFloatStateOf(7f) }
+    var artScore by remember(media.id) { mutableFloatStateOf(7f) }
     var reviewText by remember(media.id) { mutableStateOf("") }
-    var reviewRating by remember(media.id) { mutableIntStateOf(9) }
+    var containsSpoilers by remember(media.id) { mutableStateOf(false) }
+    var reviewValidationError by remember(media.id) { mutableStateOf<String?>(null) }
+    val shakeOffset = remember(media.id) { Animatable(0f) }
+
+    LaunchedEffect(mine) {
+        if (mine != null && !dirtyReview) {
+            storyScore = (mine.ratings?.story?.toFloat() ?: 7f).coerceIn(0f, 10f)
+            soundScore = (mine.ratings?.sound?.toFloat() ?: 7f).coerceIn(0f, 10f)
+            artScore = (mine.ratings?.art?.toFloat() ?: 7f).coerceIn(0f, 10f)
+            reviewText = mine.text
+            containsSpoilers = mine.spoiler
+        }
+    }
 
     val totalEps = media.episodes ?: 0
     val maxEps = if (totalEps > 0) totalEps else 500
@@ -247,7 +303,9 @@ fun AnimeDetailDialog(
                         if (trailerUrl != null) {
                             OutlinedButton(
                                 onClick = {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)))
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)))
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -259,11 +317,114 @@ fun AnimeDetailDialog(
                         val infoUrl = media.siteUrl ?: "https://myanimelist.net/anime/${media.id}"
                         OutlinedButton(
                             onClick = {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(infoUrl)))
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(infoUrl)))
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Official Info", color = AccentViolet)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onToggleFavoriteAnime,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isFavAnime) MythicGold else MaterialTheme.colorScheme.outline
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isFavAnime) MythicGold.copy(alpha = 0.16f) else Color.Transparent,
+                            contentColor = if (isFavAnime) MythicGold else MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("fav_anime_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavAnime) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = null,
+                            tint = if (isFavAnime) MythicGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isFavAnime) "★ In Top 5" else "☆ Add to Top 5",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    // Watch on (Official Streaming Platforms via Jikan)
+                    when (streamingLinksState) {
+                        UiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = AccentViolet,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Checking official streams...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        is UiState.Error -> Unit
+                        is UiState.Success -> {
+                            val links = streamingLinksState.data
+                            if (links.isEmpty()) {
+                                Text(
+                                    text = "No official streaming links found",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Watch on",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AccentViolet
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.testTag("watch_on_links_row")
+                                    ) {
+                                        links.forEach { link ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(link.url))
+                                                        )
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.heightIn(min = 40.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = AccentViolet,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = link.name,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -375,7 +536,6 @@ fun AnimeDetailDialog(
                                 }
                             }
 
-                            // Interactive Episode Grid (tap any episode pill to mark watched & level up!)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -572,99 +732,285 @@ fun AnimeDetailDialog(
                         }
                     }
 
-                    // Community Review Section
-                    OutlinedButton(
-                        onClick = { showReviewBox = !showReviewBox },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("toggle_review_box_button")
-                    ) {
-                        Icon(Icons.Rounded.RateReview, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (showReviewBox) "Hide Review Form" else "Write Community Review")
-                    }
+                    // Structured Multi-Category Reviews Section
+                    val structuredReviews = remember(reviews) { reviews.filter { it.ratings != null } }
+                    val allScores = remember(reviews) { reviews.mapNotNull { it.score ?: it.rating?.toDouble() } }
+                    val reviewCount = reviews.size
+                    val overallAvg = if (allScores.isNotEmpty()) formatRating1(allScores.average()) else "–"
+                    val storyAvg = if (structuredReviews.isNotEmpty()) {
+                        formatRating1(structuredReviews.map { it.ratings!!.story }.average())
+                    } else "–"
+                    val soundAvg = if (structuredReviews.isNotEmpty()) {
+                        formatRating1(structuredReviews.map { it.ratings!!.sound }.average())
+                    } else "–"
+                    val artAvg = if (structuredReviews.isNotEmpty()) {
+                        formatRating1(structuredReviews.map { it.ratings!!.art }.average())
+                    } else "–"
 
-                    if (showReviewBox) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 6.dp)
+                    ) {
+                        Text(
+                            text = "⭐ Reviews",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("reviews_summary_row")
+                        ) {
                             Text(
-                                text = "Review Score: $reviewRating / 10",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "⭐ $overallAvg ($reviewCount review${if (reviewCount == 1) "" else "s"})",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MythicGold
                             )
-                            Slider(
-                                value = reviewRating.toFloat(),
-                                onValueChange = { reviewRating = it.roundToInt().coerceIn(1, 10) },
-                                valueRange = 1f..10f,
-                                steps = 8
+                            Text(
+                                text = "📖 $storyAvg",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Text(
+                                text = "🎵 $soundAvg",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "🎨 $artAvg",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // Structured Review Composer / Editor
+                        val liveOverall = (storyScore.toDouble() + soundScore.toDouble() + artScore.toDouble()) / 3.0
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                (1..10).forEach { s ->
-                                    val selectedScore = reviewRating == s
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (selectedScore) MythicGold.copy(alpha = 0.28f)
-                                                else MaterialTheme.colorScheme.surfaceVariant
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (selectedScore) MythicGold else MaterialTheme.colorScheme.outline,
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable { reviewRating = s }
-                                            .testTag("review_rating_pill_$s"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = s.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (selectedScore) MythicGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = if (selectedScore) FontWeight.Bold else FontWeight.Normal
-                                        )
+                                ReviewCategorySlider(
+                                    label = "📖 Story",
+                                    value = storyScore,
+                                    onValueChange = {
+                                        dirtyReview = true
+                                        storyScore = it
                                     }
+                                )
+                                ReviewCategorySlider(
+                                    label = "🎵 Sound",
+                                    value = soundScore,
+                                    onValueChange = {
+                                        dirtyReview = true
+                                        soundScore = it
+                                    }
+                                )
+                                ReviewCategorySlider(
+                                    label = "🎨 Art",
+                                    value = artScore,
+                                    onValueChange = {
+                                        dirtyReview = true
+                                        artScore = it
+                                    }
+                                )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Overall",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = formatRating1(liveOverall),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MythicGold,
+                                        modifier = Modifier.testTag("review_live_overall")
+                                    )
+                                    Text(
+                                        text = "/ 10",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = reviewText,
+                                    onValueChange = {
+                                        if (it.length <= 2000) {
+                                            dirtyReview = true
+                                            reviewText = it
+                                            if (reviewValidationError != null && it.trim().length >= 10) {
+                                                reviewValidationError = null
+                                            }
+                                        }
+                                    },
+                                    placeholder = { Text("Write your review (at least 10 characters)...") },
+                                    minLines = 3,
+                                    maxLines = 6,
+                                    isError = reviewValidationError != null,
+                                    supportingText = reviewValidationError?.let { err ->
+                                        { Text(err, color = MaterialTheme.colorScheme.error) }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
+                                        .testTag("review_body_input")
+                                )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            dirtyReview = true
+                                            containsSpoilers = !containsSpoilers
+                                        }
+                                        .padding(vertical = 2.dp)
+                                        .testTag("review_spoiler_toggle")
+                                ) {
+                                    Checkbox(
+                                        checked = containsSpoilers,
+                                        onCheckedChange = { checked ->
+                                            dirtyReview = true
+                                            containsSpoilers = checked
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = AccentPink,
+                                            checkmarkColor = Color.White
+                                        )
+                                    )
+                                    Text(
+                                        text = "Contains spoilers",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val trimmed = reviewText.trim()
+                                        if (trimmed.length < 10) {
+                                            reviewValidationError = "Write at least 10 characters"
+                                            if (!reducedMotion) {
+                                                scope.launch {
+                                                    val swings = listOf(-14f, 14f, -10f, 10f, -6f, 0f)
+                                                    for (target in swings) {
+                                                        shakeOffset.animateTo(target, tween(45))
+                                                    }
+                                                }
+                                            }
+                                            return@Button
+                                        }
+                                        reviewValidationError = null
+                                        dirtyReview = false
+                                        onSubmitStructuredReview(
+                                            storyScore.toDouble(),
+                                            soundScore.toDouble(),
+                                            artScore.toDouble(),
+                                            trimmed,
+                                            containsSpoilers
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AccentViolet,
+                                        contentColor = Color(0xFF0E091E)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("publish_review_button")
+                                ) {
+                                    Text(
+                                        text = if (mine != null) "Update review" else "Post review",
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
-                            OutlinedTextField(
-                                value = reviewText,
-                                onValueChange = { if (it.length <= 2000) reviewText = it },
-                                label = { Text("Share your thoughts (1–2000 chars)") },
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("review_body_input")
+                        }
+
+                        if (reviews.isEmpty()) {
+                            Text(
+                                text = "No reviews yet. Be the first!",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (reviewText.isBlank()) {
-                                Text(
-                                    text = "Write a short review above to publish",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    onSubmitReview(reviewRating, reviewText)
-                                    onDismiss()
-                                },
-                                enabled = reviewText.trim().isNotEmpty(),
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentPink),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("publish_review_button")
-                            ) {
-                                Text("Publish Review", fontWeight = FontWeight.Bold)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                reviews.forEach { reviewPost ->
+                                    PostCard(
+                                        post = reviewPost,
+                                        currentUserId = currentUserId,
+                                        isAdmin = isAdmin,
+                                        likedFlow = remember(reviewPost.id) { observePostLiked(reviewPost.id) },
+                                        commentsFlow = remember(reviewPost.id) { observePostComments(reviewPost.id) },
+                                        onToggleLike = { currentlyLiked -> onToggleLike(reviewPost.id, currentlyLiked) },
+                                        onDeletePost = { onDeletePost(reviewPost.id) },
+                                        onAddComment = { commentText -> onAddComment(reviewPost.id, commentText) },
+                                        onDeleteComment = { commentId -> onDeleteComment(reviewPost.id, commentId) },
+                                        hideAnimeBanner = true
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewCategorySlider(
+    label: String,
+    value: Float,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.width(82.dp)
+        )
+        Slider(
+            value = value,
+            onValueChange = { raw ->
+                val snapped = ((raw * 2f).roundToInt() / 2f).coerceIn(0f, 10f)
+                onValueChange(snapped)
+            },
+            valueRange = 0f..10f,
+            steps = 19,
+            colors = SliderDefaults.colors(
+                thumbColor = AccentViolet,
+                activeTrackColor = AccentViolet
+            ),
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = formatRating1(value.toDouble()),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MythicGold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(34.dp)
+        )
     }
 }

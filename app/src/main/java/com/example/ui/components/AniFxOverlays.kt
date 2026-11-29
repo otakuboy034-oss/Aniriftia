@@ -187,7 +187,7 @@ fun WelcomeOverlay(
             Spacer(Modifier.height(22.dp))
 
             Text(
-                text = if (isFirstTime) "Welcome to AniTrack" else "Welcome back",
+                text = if (isFirstTime) "Welcome to Aniriftia" else "Welcome back",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold

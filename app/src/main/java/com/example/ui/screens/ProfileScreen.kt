@@ -58,8 +58,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.FavoriteCharacter
 import com.example.data.model.UserProfile
+import com.example.data.network.AniListMedia
 import com.example.domain.RankSystem
 import com.example.ui.components.AvatarImage
+import com.example.ui.components.ProfileAnalyticsSection
 import com.example.ui.components.RankBadge
 import com.example.ui.components.RankEmblemIcon
 import com.example.ui.components.RankProgressCard
@@ -81,6 +83,7 @@ fun ProfileScreen(
     onResetToGooglePhoto: () -> Unit,
     onOpenUsernamePicker: (currentName: String) -> Unit,
     onUpdateBio: (String) -> Unit,
+    onAnimeClick: (AniListMedia) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -289,6 +292,18 @@ fun ProfileScreen(
                         animeCount = profile.animeCount.toInt(),
                         episodes = profile.episodes.toInt(),
                         reviews = profile.reviews.toInt()
+                    )
+                }
+
+                // Viewer Archetype, Genre Profile, Status Breakdown & Top 5 Anime
+                item {
+                    ProfileAnalyticsSection(
+                        animeCount = profile.animeCount.toInt(),
+                        episodes = profile.episodes.toInt(),
+                        statusCnt = profile.statusCnt,
+                        genreCnt = profile.genreCnt,
+                        favAnime = profile.favAnime,
+                        onFavoriteAnimeClick = onAnimeClick
                     )
                 }
 

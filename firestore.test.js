@@ -389,3 +389,232 @@ test("Community posts, likes, comments, and admin/author moderation", async () =
   await assertFails(bobDb.collection("posts").doc("post_1").delete());
   await assertSucceeds(adminDb.collection("posts").doc("post_1").delete());
 });
+
+test("Structured Story/Sound/Art reviews enforce one-review-per-user-per-anime, spoiler edits, and animeId queries", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const t = nowPast();
+  const reviewId = `r_${ALICE_UID}_52991`;
+
+  // Duplicate/non-canonical ID for structured review is rejected
+  await assertFails(
+    aliceDb.collection("posts").doc("random_dup_review").set({
+      uid: ALICE_UID,
+      authorName: "Alice",
+      authorLevel: 52,
+      authorPrestige: 0,
+      authorRankLabel: "Elite Otaku I",
+      authorVerified: false,
+      type: "review",
+      text: "Trying to post a second review with random ID.",
+      animeId: 52991,
+      animeTitle: "Frieren",
+      ratings: { story: 9.5, sound: 9, art: 10 },
+      score: 9.5,
+      spoiler: false,
+      likesCount: 0,
+      commentsCount: 0,
+      publicVisible: true,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Too-short review text (< 10 chars) is rejected
+  await assertFails(
+    aliceDb.collection("posts").doc(reviewId).set({
+      uid: ALICE_UID,
+      authorName: "Alice",
+      authorLevel: 52,
+      authorPrestige: 0,
+      authorRankLabel: "Elite Otaku I",
+      authorVerified: false,
+      type: "review",
+      text: "Too short",
+      animeId: 52991,
+      animeTitle: "Frieren",
+      ratings: { story: 9.5, sound: 9, art: 10 },
+      score: 9.5,
+      spoiler: false,
+      likesCount: 0,
+      commentsCount: 0,
+      publicVisible: true,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Valid structured review at deterministic ID succeeds
+  await assertSucceeds(
+    aliceDb.collection("posts").doc(reviewId).set({
+      uid: ALICE_UID,
+      authorName: "Alice",
+      authorLevel: 52,
+      authorPrestige: 0,
+      authorRankLabel: "Elite Otaku I",
+      authorVerified: false,
+      type: "review",
+      text: "Emotional pacing and Evan Call soundtrack are unforgettable.",
+      animeId: 52991,
+      animeTitle: "Frieren: Beyond Journey's End",
+      ratings: { story: 9.5, sound: 9, art: 10 },
+      score: 9.5,
+      spoiler: false,
+      likesCount: 0,
+      commentsCount: 0,
+      publicVisible: true,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Author can update ratings, text, spoiler flag, and editedAt
+  await assertSucceeds(
+    aliceDb.collection("posts").doc(reviewId).update({
+      text: "Updated review with spoiler warning for the Aura arc!",
+      ratings: { story: 10, sound: 9.5, art: 10 },
+      score: 9.8,
+      spoiler: true,
+      editedAt: new Date(Date.now() - 300),
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Another user cannot edit Alice's review
+  await assertFails(
+    bobDb.collection("posts").doc(reviewId).update({
+      text: "Tampered review text by another user!",
+      spoiler: false,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Single-field animeId query works for signed-in users
+  await assertSucceeds(bobDb.collection("posts").where("animeId", "==", 52991).get());
+});
+
+test("Profile counters (idx, statusCnt, genreCnt, statsMigrated) and Top 5 favAnime bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const t = nowPast();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "Alice",
+      role: "user",
+      banned: false,
+      verified: false,
+      animeCount: 0,
+      episodes: 0,
+      reviews: 0,
+      level: 1,
+      prestige: 0,
+      idx: {},
+      statusCnt: {},
+      genreCnt: {},
+      favAnime: [],
+      statsMigrated: true,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "Alice",
+      level: 1,
+      prestige: 0,
+      rankLabel: "NEWBIE I",
+      animeCount: 0,
+      episodes: 0,
+      reviews: 0,
+      verified: false,
+      statusCnt: {},
+      genreCnt: {},
+      favAnime: [],
+      publicVisible: true,
+      updatedAt: t,
+    })
+  );
+
+  // Valid nested counter update + valid 5-item favAnime list
+  const fiveFavs = [1, 2, 3, 4, 5].map((id) => ({
+    id,
+    title: `Anime ${id}`,
+    poster: `https://cdn.myanimelist.net/images/${id}.jpg`,
+  }));
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      "idx.16498": "c",
+      "statusCnt.completed": 1,
+      "genreCnt.Action": 1,
+      "genreCnt.Slice of Life": 1,
+      animeCount: 1,
+      episodes: 25,
+      favAnime: fiveFavs,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      "statusCnt.completed": 1,
+      "genreCnt.Action": 1,
+      "genreCnt.Slice of Life": 1,
+      animeCount: 1,
+      episodes: 25,
+      favAnime: fiveFavs,
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+
+  // Reject 6th Top 5 anime
+  const sixFavs = [...fiveFavs, { id: 6, title: "Too Many", poster: "https://cdn.example.com/6.jpg" }];
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      favAnime: sixFavs,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      favAnime: sixFavs,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Reject invalid favAnime item (ghost field)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      favAnime: [{ id: 1, title: "Valid", ghost: true }],
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
+
+  // Cross-user counter/favAnime tamper fails
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      animeCount: 9999,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    bobDb.collection("leaderboard").doc(ALICE_UID).update({
+      favAnime: [],
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Paginated watchlist queries succeed cleanly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").where("status", "==", "COMPLETED").limit(24).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("leaderboard").doc(ALICE_UID).collection("watchlist").where("publicVisible", "==", true).limit(24).get()
+  );
+});
+
+

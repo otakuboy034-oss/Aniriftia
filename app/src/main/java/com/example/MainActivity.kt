@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -28,17 +32,22 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -50,8 +59,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -78,6 +91,7 @@ import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
 import com.example.data.network.AniListTitle
 import com.example.data.repository.AniTrackRepository
+import com.example.domain.RankSystem
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.signOut
@@ -168,7 +182,10 @@ private fun AniTrackMainShell(currentUserId: String) {
     )
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
-    val watchlistState by viewModel.watchlistState.collectAsStateWithLifecycle()
+    val continueWatchingState by viewModel.continueWatchingState.collectAsStateWithLifecycle()
+    val myWatchlistPageState by viewModel.myWatchlistPageState.collectAsStateWithLifecycle()
+    val publicWatchlistPageState by viewModel.publicWatchlistPageState.collectAsStateWithLifecycle()
+    val selectedAnimeEntry by viewModel.selectedAnimeEntry.collectAsStateWithLifecycle()
     val leaderboardState by viewModel.leaderboardState.collectAsStateWithLifecycle()
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
     val myFavoritesState by viewModel.myFavoritesState.collectAsStateWithLifecycle()
@@ -178,13 +195,15 @@ private fun AniTrackMainShell(currentUserId: String) {
     val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
     val adminUsersState by viewModel.adminUsersState.collectAsStateWithLifecycle()
 
-    val trendingState by viewModel.trendingState.collectAsStateWithLifecycle()
+    val airingState by viewModel.airingState.collectAsStateWithLifecycle()
+    val popularState by viewModel.popularState.collectAsStateWithLifecycle()
     val topRatedState by viewModel.topRatedState.collectAsStateWithLifecycle()
-    val browseState by viewModel.browseState.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val selectedGenre by viewModel.selectedGenre.collectAsStateWithLifecycle()
+    val upcomingState by viewModel.upcomingState.collectAsStateWithLifecycle()
+    val browseUiState by viewModel.browseUiState.collectAsStateWithLifecycle()
+
     val selectedMedia by viewModel.selectedMedia.collectAsStateWithLifecycle()
     val charactersState by viewModel.charactersState.collectAsStateWithLifecycle()
+    val streamingLinksState by viewModel.streamingLinksState.collectAsStateWithLifecycle()
     val selectedPublicUser by viewModel.selectedPublicUser.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val welcomeEvent by viewModel.welcomeEvent.collectAsStateWithLifecycle()
@@ -206,6 +225,26 @@ private fun AniTrackMainShell(currentUserId: String) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
+    var headerSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var headerQuery by rememberSaveable { mutableStateOf("") }
+
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun submitHeaderSearch() {
+        val clean = headerQuery.trim()
+        headerSearchOpen = false
+        viewModel.searchBrowse(clean)
+        navigateToTab(ROUTE_BROWSE)
+    }
+
     val tabs = remember(viewModel.isAdmin) {
         buildList {
             add(NavTab(ROUTE_HOME, "Home", Icons.Rounded.Home, Icons.Outlined.Home))
@@ -220,8 +259,14 @@ private fun AniTrackMainShell(currentUserId: String) {
     }
 
     val activeProfile = (profileState as? UiState.Success)?.data
-    val activeLevel = (activeProfile?.level ?: 1L).toInt().coerceIn(1, com.example.domain.RankSystem.MAX_LEVEL)
+    val activeLevel = (activeProfile?.level ?: 1L).toInt().coerceIn(1, RankSystem.MAX_LEVEL)
     val activePrestige = (activeProfile?.prestige ?: 0L).toInt().coerceAtLeast(0)
+    val statusByAnimeId = activeProfile?.idx.orEmpty()
+    val statusCnt = activeProfile?.statusCnt.orEmpty()
+    val viewerGenreCnt = activeProfile?.genreCnt.orEmpty()
+    val favAnimeIds = remember(activeProfile?.favAnime) {
+        activeProfile?.favAnime?.map { it.id.toInt() }?.toSet().orEmpty()
+    }
     val fallbackProfile = activeProfile ?: UserProfile(
         id = currentUserId,
         uid = currentUserId,
@@ -229,325 +274,368 @@ private fun AniTrackMainShell(currentUserId: String) {
         photoUrl = Firebase.auth.currentUser?.photoUrl?.toString()
     )
 
-    val combinedAnime = remember(trendingState, topRatedState, browseState, watchlistState) {
-        val list = buildList {
-            (trendingState as? UiState.Success)?.data?.let(::addAll)
-            (topRatedState as? UiState.Success)?.data?.let(::addAll)
-            (browseState as? UiState.Success)?.data?.let(::addAll)
-            (watchlistState as? UiState.Success)?.data?.forEach { entry ->
-                add(
-                    AniListMedia(
-                        id = entry.animeId.toInt(),
-                        title = AniListTitle(english = entry.title),
-                        coverImage = AniListCoverImage(
-                            large = entry.coverUrl,
-                            extraLarge = entry.coverUrl
-                        ),
-                        episodes = entry.totalEpisodes.toInt().takeIf { it > 0 },
-                        genres = entry.genres
-                    )
-                )
-            }
-        }
-        list.distinctBy { it.id }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            if (viewModel.isAdmin) {
-                                Spacer(Modifier.width(8.dp))
-                                Surface(
-                                    color = AccentPink.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            if (headerSearchOpen) {
+                                OutlinedTextField(
+                                    value = headerQuery,
+                                    onValueChange = { headerQuery = it },
+                                    placeholder = { Text("Search anime...", maxLines = 1) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { submitHeaderSearch() }),
+                                    trailingIcon = {
+                                        IconButton(onClick = {
+                                            if (headerQuery.isNotEmpty()) {
+                                                headerQuery = ""
+                                            } else {
+                                                headerSearchOpen = false
+                                            }
+                                        }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = AccentViolet,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("header_search_input")
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "ADMIN",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AccentPink,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    if (viewModel.isAdmin) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(
+                                            color = AccentPink.copy(alpha = 0.2f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "ADMIN",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AccentPink,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        actions = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(end = 10.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (headerSearchOpen) {
+                                            submitHeaderSearch()
+                                        } else {
+                                            headerQuery = browseUiState.query
+                                            headerSearchOpen = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("header_search_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Search anime",
+                                        tint = AccentViolet
+                                    )
+                                }
+                                if (!headerSearchOpen) {
+                                    RankBadge(level = activeLevel, prestige = activePrestige, compact = true)
+                                    AvatarImage(
+                                        photoUrl = activeProfile?.photoUrl ?: fallbackProfile.photoUrl,
+                                        displayName = fallbackProfile.displayName,
+                                        contentDescription = "Your profile avatar",
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .border(1.5.dp, AccentViolet, CircleShape)
                                     )
                                 }
                             }
-                        }
-                    },
-                    actions = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(end = 12.dp)
-                        ) {
-                            RankBadge(level = activeLevel, prestige = activePrestige, compact = true)
-                            AvatarImage(
-                                photoUrl = activeProfile?.photoUrl ?: fallbackProfile.photoUrl,
-                                displayName = fallbackProfile.displayName,
-                                contentDescription = "Your profile avatar",
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, AccentViolet, CircleShape)
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        )
                     )
-                )
-            },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${tab.route}")
-                            )
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useRail) {
-                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                        tabs.forEach { tab ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag("rail_${tab.route}")
-                            )
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f)) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = ROUTE_HOME
-                    ) {
-                        composable(ROUTE_HOME) {
-                            HomeScreen(
-                                profile = activeProfile,
-                                trendingState = trendingState,
-                                topRatedState = topRatedState,
-                                watchlistState = watchlistState,
-                                noticesState = noticesState,
-                                catalogPicksState = catalogPicksState,
-                                appConfig = appConfig,
-                                onAnimeClick = viewModel::selectMedia,
-                                onIncrementEpisode = viewModel::incrementEpisode,
-                                onRetryCatalog = viewModel::loadInitialCatalog
-                            )
-                        }
-                        composable(ROUTE_BROWSE) {
-                            BrowseScreen(
-                                browseState = browseState,
-                                searchQuery = searchQuery,
-                                selectedGenre = selectedGenre,
-                                onSearchQueryChange = viewModel::updateSearchQuery,
-                                onSearchSubmit = { viewModel.searchBrowse() },
-                                onGenreSelected = viewModel::selectGenre,
-                                onAnimeClick = viewModel::selectMedia
-                            )
-                        }
-                        composable(ROUTE_WATCHLIST) {
-                            WatchlistScreen(
-                                watchlistState = watchlistState,
-                                onIncrementEpisode = viewModel::incrementEpisode,
-                                onRemoveEntry = viewModel::removeFromWatchlist,
-                                onAnimeClick = viewModel::selectMedia
-                            )
-                        }
-                        composable(ROUTE_COMMUNITY) {
-                            CommunityScreen(
-                                activeProfile = fallbackProfile,
-                                postsState = postsState,
-                                leaderboardState = leaderboardState,
-                                availableAnime = combinedAnime,
-                                followingUids = myFollowing,
-                                currentUserId = currentUserId,
-                                isAdmin = viewModel.isAdmin,
-                                observePostLiked = viewModel::observePostLiked,
-                                observePostComments = viewModel::observePostComments,
-                                onCreatePost = { type, text, anime, rating ->
-                                    viewModel.createPost(
-                                        profile = fallbackProfile,
-                                        type = type,
-                                        text = text,
-                                        animeId = anime?.id,
-                                        animeTitle = anime?.displayTitle,
-                                        animeCoverUrl = anime?.coverImage?.large,
-                                        rating = rating
-                                    )
-                                },
-                                onDeletePost = viewModel::deletePost,
-                                onToggleLike = viewModel::toggleLike,
-                                onAddComment = { postId, text ->
-                                    viewModel.addComment(postId, fallbackProfile, text)
-                                },
-                                onDeleteComment = viewModel::deleteComment,
-                                onOpenPublicProfile = viewModel::openPublicProfile,
-                                onToggleFollow = { targetUid, currentlyFollowing ->
-                                    viewModel.toggleFollow(targetUid, fallbackProfile, currentlyFollowing)
-                                }
-                            )
-                        }
-                        composable(ROUTE_PROFILE) {
-                            ProfileScreen(
-                                profileState = profileState,
-                                favoritesState = myFavoritesState,
-                                isAdmin = viewModel.isAdmin,
-                                isUpdatingPhoto = isUpdatingPhoto,
-                                hasGooglePhoto = Firebase.auth.currentUser?.photoUrl != null,
-                                onPhotoSelected = { uri -> viewModel.updateProfilePhotoFromUri(context, uri) },
-                                onResetToGooglePhoto = viewModel::resetProfilePhotoToGoogle,
-                                onOpenUsernamePicker = { currentName ->
-                                    viewModel.openUsernamePicker(currentName, isFirstTime = false)
-                                },
-                                onUpdateBio = viewModel::updateBio,
-                                onSignOut = {
-                                    signOut(credentialManager = credentialManager, scope = scope)
-                                }
-                            )
-                        }
-                        if (viewModel.isAdmin) {
-                            composable(ROUTE_ADMIN) {
-                                AdminScreen(
-                                    adminUsersState = adminUsersState,
-                                    noticesState = noticesState,
-                                    catalogPicksState = catalogPicksState,
-                                    postsState = postsState,
-                                    appConfig = appConfig,
-                                    onPublishAppVersion = viewModel::publishAppVersion,
-                                    onPublishNotice = viewModel::publishAdminNotice,
-                                    onDeleteNotice = viewModel::deleteAdminNotice,
-                                    onPublishCatalogPick = viewModel::publishCatalogPick,
-                                    onDeleteCatalogPick = viewModel::deleteCatalogPick,
-                                    onUpdateUserStatus = viewModel::updateUserStatus
+                },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_${tab.route}")
                                 )
                             }
                         }
                     }
                 }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useRail) {
+                        NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                            tabs.forEach { tab ->
+                                val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    modifier = Modifier.testTag("rail_${tab.route}")
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = ROUTE_HOME
+                        ) {
+                            composable(ROUTE_HOME) {
+                                HomeScreen(
+                                    profile = activeProfile,
+                                    airingState = airingState,
+                                    popularState = popularState,
+                                    topRatedState = topRatedState,
+                                    upcomingState = upcomingState,
+                                    continueWatchingState = continueWatchingState,
+                                    statusByAnimeId = statusByAnimeId,
+                                    noticesState = noticesState,
+                                    catalogPicksState = catalogPicksState,
+                                    appConfig = appConfig,
+                                    onAnimeClick = viewModel::selectMedia,
+                                    onIncrementEpisode = viewModel::incrementEpisode,
+                                    onRetryCatalog = { viewModel.loadInitialCatalog(force = true) }
+                                )
+                            }
+                            composable(ROUTE_BROWSE) {
+                                BrowseScreen(
+                                    browseUiState = browseUiState,
+                                    statusByAnimeId = statusByAnimeId,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onSearchSubmit = { viewModel.searchBrowse() },
+                                    onGenreSelected = viewModel::selectGenre,
+                                    onLoadMore = viewModel::loadMoreBrowse,
+                                    onAnimeClick = viewModel::selectMedia
+                                )
+                            }
+                            composable(ROUTE_WATCHLIST) {
+                                WatchlistScreen(
+                                    watchlistPageState = myWatchlistPageState,
+                                    statusCnt = statusCnt,
+                                    onSelectFilter = viewModel::selectWatchlistFilter,
+                                    onLoadMore = viewModel::loadMoreMyWatchlist,
+                                    onRetry = viewModel::retryMyWatchlist,
+                                    onIncrementEpisode = viewModel::incrementEpisode,
+                                    onRemoveEntry = viewModel::removeFromWatchlist,
+                                    onAnimeClick = viewModel::selectMedia
+                                )
+                            }
+                            composable(ROUTE_COMMUNITY) {
+                                CommunityScreen(
+                                    activeProfile = fallbackProfile,
+                                    postsState = postsState,
+                                    leaderboardState = leaderboardState,
+                                    followingUids = myFollowing,
+                                    currentUserId = currentUserId,
+                                    isAdmin = viewModel.isAdmin,
+                                    observePostLiked = viewModel::observePostLiked,
+                                    observePostComments = viewModel::observePostComments,
+                                    onCreatePost = { text ->
+                                        viewModel.createPost(
+                                            profile = fallbackProfile,
+                                            type = "text",
+                                            text = text
+                                        )
+                                    },
+                                    onDeletePost = viewModel::deletePost,
+                                    onToggleLike = viewModel::toggleLike,
+                                    onAddComment = { postId, text ->
+                                        viewModel.addComment(postId, fallbackProfile, text)
+                                    },
+                                    onDeleteComment = viewModel::deleteComment,
+                                    onOpenAnimeFromFeed = { animeId, title, coverUrl ->
+                                        viewModel.selectMedia(
+                                            AniListMedia(
+                                                id = animeId,
+                                                title = AniListTitle(english = title),
+                                                coverImage = AniListCoverImage(
+                                                    large = coverUrl,
+                                                    extraLarge = coverUrl
+                                                )
+                                            )
+                                        )
+                                    },
+                                    onOpenPublicProfile = viewModel::openPublicProfile,
+                                    onToggleFollow = { targetUid, currentlyFollowing ->
+                                        viewModel.toggleFollow(targetUid, fallbackProfile, currentlyFollowing)
+                                    }
+                                )
+                            }
+                            composable(ROUTE_PROFILE) {
+                                ProfileScreen(
+                                    profileState = profileState,
+                                    favoritesState = myFavoritesState,
+                                    isAdmin = viewModel.isAdmin,
+                                    isUpdatingPhoto = isUpdatingPhoto,
+                                    hasGooglePhoto = Firebase.auth.currentUser?.photoUrl != null,
+                                    onPhotoSelected = { uri -> viewModel.updateProfilePhotoFromUri(context, uri) },
+                                    onResetToGooglePhoto = viewModel::resetProfilePhotoToGoogle,
+                                    onOpenUsernamePicker = { currentName ->
+                                        viewModel.openUsernamePicker(currentName, isFirstTime = false)
+                                    },
+                                    onUpdateBio = viewModel::updateBio,
+                                    onAnimeClick = viewModel::selectMedia,
+                                    onSignOut = {
+                                        signOut(credentialManager = credentialManager, scope = scope)
+                                    }
+                                )
+                            }
+                            if (viewModel.isAdmin) {
+                                composable(ROUTE_ADMIN) {
+                                    AdminScreen(
+                                        adminUsersState = adminUsersState,
+                                        noticesState = noticesState,
+                                        catalogPicksState = catalogPicksState,
+                                        postsState = postsState,
+                                        appConfig = appConfig,
+                                        onPublishAppVersion = viewModel::publishAppVersion,
+                                        onPublishNotice = viewModel::publishAdminNotice,
+                                        onDeleteNotice = viewModel::deleteAdminNotice,
+                                        onPublishCatalogPick = viewModel::publishCatalogPick,
+                                        onDeleteCatalogPick = viewModel::deleteCatalogPick,
+                                        onUpdateUserStatus = viewModel::updateUserStatus
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-    }
 
-    val publicUser = selectedPublicUser
-    if (publicUser != null) {
-        val isFollowing = publicUser.uid in myFollowing
-        PublicProfileDialog(
-            user = publicUser,
-            isMe = publicUser.uid == currentUserId,
-            isFollowing = isFollowing,
-            publicWatchlistFlow = remember(publicUser.uid) { viewModel.observePublicWatchlist(publicUser.uid) },
-            publicFavoritesFlow = remember(publicUser.uid) { viewModel.observePublicFavorites(publicUser.uid) },
-            publicFollowersFlow = remember(publicUser.uid) { viewModel.observePublicFollowers(publicUser.uid) },
-            onDismiss = { viewModel.openPublicProfile(null) },
-            onToggleFollow = { viewModel.toggleFollow(publicUser.uid, fallbackProfile, isFollowing) },
-            onAnimeClick = viewModel::selectMedia
-        )
-    }
-
-    val detailMedia = selectedMedia
-    if (detailMedia != null) {
-        val currentWatchlist = (watchlistState as? UiState.Success)?.data.orEmpty()
-        val existingEntry = currentWatchlist.firstOrNull { it.animeId.toInt() == detailMedia.id }
-        val favCharIds = remember(myFavoritesState) {
-            (myFavoritesState as? UiState.Success)?.data?.map { it.charId.toInt() }?.toSet().orEmpty()
+        val publicUser = selectedPublicUser
+        if (publicUser != null) {
+            val isFollowing = publicUser.uid in myFollowing
+            PublicProfileDialog(
+                user = publicUser,
+                isMe = publicUser.uid == currentUserId,
+                isFollowing = isFollowing,
+                viewerGenreCnt = viewerGenreCnt,
+                publicWatchlistState = publicWatchlistPageState,
+                publicFavoritesFlow = remember(publicUser.uid) { viewModel.observePublicFavorites(publicUser.uid) },
+                publicFollowersFlow = remember(publicUser.uid) { viewModel.observePublicFollowers(publicUser.uid) },
+                onLoadMoreWatchlist = viewModel::loadMorePublicWatchlist,
+                onRetryWatchlist = viewModel::retryPublicWatchlist,
+                onDismiss = { viewModel.openPublicProfile(null) },
+                onToggleFollow = { viewModel.toggleFollow(publicUser.uid, fallbackProfile, isFollowing) },
+                onAnimeClick = viewModel::selectMedia
+            )
         }
-        AnimeDetailDialog(
-            media = detailMedia,
-            existingEntry = existingEntry,
-            charactersState = charactersState,
-            favoriteCharIds = favCharIds,
-            onDismiss = { viewModel.selectMedia(null) },
-            onSaveWatchlist = { status, eps, score ->
-                viewModel.saveWatchlistEntry(
-                    animeId = detailMedia.id,
-                    title = detailMedia.displayTitle,
-                    coverUrl = detailMedia.coverImage?.extraLarge ?: detailMedia.coverImage?.large,
-                    status = status,
-                    episodesWatched = eps,
-                    totalEpisodes = detailMedia.episodes ?: 0,
-                    score = score,
-                    genres = detailMedia.genres
-                )
-            },
-            onRemoveWatchlist = viewModel::removeFromWatchlist,
-            onToggleFavoriteChar = { ch, currentlyFav ->
-                viewModel.toggleFavoriteCharacter(
-                    character = ch,
-                    animeId = detailMedia.id,
-                    animeTitle = detailMedia.displayTitle,
-                    currentlyFavorited = currentlyFav
-                )
-            },
-            onSubmitReview = { rating, body ->
-                viewModel.createPost(
-                    profile = fallbackProfile,
-                    type = "review",
-                    text = body,
-                    animeId = detailMedia.id,
-                    animeTitle = detailMedia.displayTitle,
-                    animeCoverUrl = detailMedia.coverImage?.large,
-                    rating = rating
-                )
+
+        val detailMedia = selectedMedia
+        if (detailMedia != null) {
+            val favCharIds = remember(myFavoritesState) {
+                (myFavoritesState as? UiState.Success)?.data?.map { it.charId.toInt() }?.toSet().orEmpty()
             }
-        )
-    }
+            AnimeDetailDialog(
+                media = detailMedia,
+                existingEntry = selectedAnimeEntry,
+                charactersState = charactersState,
+                streamingLinksState = streamingLinksState,
+                reviewsFlow = remember(detailMedia.id) { viewModel.observeAnimeReviews(detailMedia.id) },
+                favoriteCharIds = favCharIds,
+                isFavAnime = detailMedia.id in favAnimeIds,
+                currentUserId = currentUserId,
+                isAdmin = viewModel.isAdmin,
+                observePostLiked = viewModel::observePostLiked,
+                observePostComments = viewModel::observePostComments,
+                onDismiss = { viewModel.selectMedia(null) },
+                onSaveWatchlist = { status, eps, score ->
+                    viewModel.saveWatchlistEntry(
+                        animeId = detailMedia.id,
+                        title = detailMedia.displayTitle,
+                        coverUrl = detailMedia.coverImage?.extraLarge ?: detailMedia.coverImage?.large,
+                        status = status,
+                        episodesWatched = eps,
+                        totalEpisodes = detailMedia.episodes ?: 0,
+                        score = score,
+                        genres = detailMedia.genres
+                    )
+                },
+                onRemoveWatchlist = viewModel::removeFromWatchlist,
+                onToggleFavoriteAnime = { viewModel.toggleFavoriteAnime(detailMedia) },
+                onToggleFavoriteChar = { ch, currentlyFav ->
+                    viewModel.toggleFavoriteCharacter(
+                        character = ch,
+                        animeId = detailMedia.id,
+                        animeTitle = detailMedia.displayTitle,
+                        currentlyFavorited = currentlyFav
+                    )
+                },
+                onSubmitStructuredReview = { story, sound, art, body, spoiler ->
+                    viewModel.submitAnimeReview(
+                        profile = fallbackProfile,
+                        animeId = detailMedia.id,
+                        animeTitle = detailMedia.displayTitle,
+                        animeCoverUrl = detailMedia.coverImage?.large ?: detailMedia.coverImage?.extraLarge,
+                        story = story,
+                        sound = sound,
+                        art = art,
+                        text = body,
+                        spoiler = spoiler
+                    )
+                },
+                onDeletePost = viewModel::deletePost,
+                onToggleLike = viewModel::toggleLike,
+                onAddComment = { postId, commentText ->
+                    viewModel.addComment(postId, fallbackProfile, commentText)
+                },
+                onDeleteComment = viewModel::deleteComment
+            )
+        }
 
         LevelUpPillToast(level = levelUpEvent)
 

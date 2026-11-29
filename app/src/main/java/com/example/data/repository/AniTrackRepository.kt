@@ -1,12 +1,14 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.example.R
 import com.example.data.model.AdminNotice
 import com.example.data.model.AppConfig
 import com.example.data.model.CatalogPick
 import com.example.data.model.CommunityPost
+import com.example.data.model.FavoriteAnime
 import com.example.data.model.FavoriteCharacter
 import com.example.data.model.FollowerEntry
 import com.example.data.model.FollowingEntry
@@ -22,15 +24,24 @@ import com.example.data.network.AniListTitle
 import com.example.data.network.AnimeCharacterItem
 import com.example.data.network.GraphQlRequest
 import com.example.data.network.JikanApi
+import com.example.data.network.StreamingLink
 import com.example.domain.RankSystem
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -40,6 +51,39 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import retrofit2.HttpException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
+
+@JsonClass(generateAdapter = true)
+data class HomeCatalogCachePayload(
+    val at: Long = 0L,
+    val airing: List<AniListMedia> = emptyList(),
+    val popular: List<AniListMedia> = emptyList(),
+    val top: List<AniListMedia> = emptyList(),
+    val upcoming: List<AniListMedia> = emptyList()
+)
+
+data class HomeCatalogRows(
+    val airing: List<AniListMedia> = emptyList(),
+    val popular: List<AniListMedia> = emptyList(),
+    val top: List<AniListMedia> = emptyList(),
+    val upcoming: List<AniListMedia> = emptyList()
+) {
+    val nonEmptyRowCount: Int
+        get() = listOf(airing, popular, top, upcoming).count { it.isNotEmpty() }
+    val isEmpty: Boolean
+        get() = nonEmptyRowCount == 0
+}
+
+data class BrowsePageResult(
+    val items: List<AniListMedia>,
+    val hasNextPage: Boolean
+)
+
+data class WatchlistPageResult(
+    val items: List<WatchlistEntry>,
+    val lastSnapshot: DocumentSnapshot?,
+    val hasMore: Boolean
+)
 
 class UsernameTakenException(message: String) : Exception(message)
 
@@ -80,6 +124,75 @@ class AniTrackRepository(
         }
     }
 
+    private suspend fun DocumentReference.getServerFirst(): DocumentSnapshot {
+        return try {
+            this.get(Source.SERVER).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            ) {
+                this.get(Source.DEFAULT).await()
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun serializeFavAnimeList(favs: List<FavoriteAnime>): List<Map<String, Any>> {
+        return favs.take(5).mapNotNull { fav ->
+            if (fav.id < 1L) return@mapNotNull null
+            buildMap {
+                put("id", fav.id)
+                put("title", fav.title.trim().ifBlank { "Anime #${fav.id}" }.take(200))
+                fav.poster?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    put("poster", it.take(500))
+                }
+            }
+        }
+    }
+
+    private fun WriteBatch.updateFieldPaths(
+        docRef: DocumentReference,
+        entries: List<Pair<FieldPath, Any>>
+    ) {
+        if (entries.isEmpty()) return
+        val first = entries.first()
+        if (entries.size == 1) {
+            update(docRef, first.first, first.second)
+        } else {
+            val rest = Array<Any?>((entries.size - 1) * 2) { idx ->
+                val pair = entries[1 + idx / 2]
+                if (idx % 2 == 0) pair.first else pair.second
+            }
+            update(docRef, first.first, first.second, *rest)
+        }
+    }
+
+    private fun DocumentSnapshot.readLongMap(field: String): Map<String, Long> {
+        val raw = get(field) as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, Long>()
+        for ((k, v) in raw) {
+            val key = k as? String ?: continue
+            val num = (v as? Number)?.toLong() ?: continue
+            out[key] = num
+        }
+        return out
+    }
+
+    private fun DocumentSnapshot.readFavAnimeList(): List<FavoriteAnime> {
+        val raw = get("favAnime") as? List<*> ?: return emptyList()
+        return raw.mapNotNull { item ->
+            val m = item as? Map<*, *> ?: return@mapNotNull null
+            val id = (m["id"] as? Number)?.toLong() ?: return@mapNotNull null
+            val title = (m["title"] as? String)?.trim().orEmpty()
+            if (id < 1L || title.isEmpty()) return@mapNotNull null
+            val poster = (m["poster"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            FavoriteAnime(id = id, title = title, poster = poster)
+        }.take(5)
+    }
+
     private suspend fun <T> jikanWithRetry(tries: Int = 3, block: suspend () -> T): T {
         var lastError: Exception? = null
         for (attempt in 1..tries) {
@@ -99,7 +212,94 @@ class AniTrackRepository(
         throw lastError ?: IllegalStateException("Jikan rate limit")
     }
 
-    // --- Public Anime Catalog (Jikan v4 primary with 429 retry, AniList GraphQL & offline fallback) ---
+    private val homeCacheMoshi: Moshi by lazy {
+        Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    }
+    private val homeCacheAdapter by lazy {
+        homeCacheMoshi.adapter(HomeCatalogCachePayload::class.java)
+    }
+
+    private fun readCachedHomeRows(prefs: SharedPreferences): HomeCatalogRows? {
+        val raw = prefs.getString(KEY_HOME_ROWS_CACHE, null) ?: return null
+        return runCatching {
+            val payload = homeCacheAdapter.fromJson(raw) ?: return null
+            val ageMs = System.currentTimeMillis() - payload.at
+            if (ageMs in 0L until HOME_CACHE_TTL_MS && payload.top.isNotEmpty()) {
+                HomeCatalogRows(
+                    airing = payload.airing,
+                    popular = payload.popular,
+                    top = payload.top,
+                    upcoming = payload.upcoming
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun writeCachedHomeRows(prefs: SharedPreferences, rows: HomeCatalogRows) {
+        if (rows.nonEmptyRowCount < 3) return
+        fun trimList(list: List<AniListMedia>) = list.map { media ->
+            media.copy(description = media.description?.take(400))
+        }
+        runCatching {
+            val payload = HomeCatalogCachePayload(
+                at = System.currentTimeMillis(),
+                airing = trimList(rows.airing),
+                popular = trimList(rows.popular),
+                top = trimList(rows.top),
+                upcoming = trimList(rows.upcoming)
+            )
+            prefs.edit().putString(KEY_HOME_ROWS_CACHE, homeCacheAdapter.toJson(payload)).apply()
+        }
+    }
+
+    // --- Public Anime Catalog (4-Row Home with 6h Cache + Paginated Jikan Browse) ---
+    suspend fun fetchHomeRows(prefs: SharedPreferences?, force: Boolean = false): Result<HomeCatalogRows> {
+        if (!force && prefs != null) {
+            readCachedHomeRows(prefs)?.let { return Result.success(it) }
+        }
+
+        suspend fun fetchRow(block: suspend () -> List<AniListMedia>): List<AniListMedia> {
+            return try {
+                jikanWithRetry { block() }
+                    .filter { it.id > 0 }
+                    .distinctBy { it.id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Jikan home row fetch failed", e)
+                emptyList()
+            }
+        }
+
+        val airing = fetchRow { jikanApi.getSeasonalNow(limit = 25, sfw = true).data.map { it.toAniListMedia() } }
+        delay(400)
+        val popular = fetchRow { jikanApi.getTopAnime(filter = "bypopularity", limit = 25, sfw = true).data.map { it.toAniListMedia() } }
+        delay(400)
+        val top = fetchRow { jikanApi.getTopAnime(filter = null, limit = 25, sfw = true).data.map { it.toAniListMedia() } }
+        delay(400)
+        val upcoming = fetchRow { jikanApi.getSeasonalUpcoming(limit = 25, sfw = true).data.map { it.toAniListMedia() } }
+
+        var resultRows = HomeCatalogRows(
+            airing = airing,
+            popular = popular,
+            top = top,
+            upcoming = upcoming
+        )
+
+        if (resultRows.isEmpty) {
+            val fallback = fetchAniListFallback(sort = "SCORE_DESC", search = null, perPage = 25)
+                .getOrElse { OFFLINE_FALLBACK_CATALOG }
+                .ifEmpty { OFFLINE_FALLBACK_CATALOG }
+            resultRows = HomeCatalogRows(top = fallback)
+        } else if (prefs != null) {
+            writeCachedHomeRows(prefs, resultRows)
+        }
+
+        return Result.success(resultRows)
+    }
+
     suspend fun fetchTopAnime(filter: String? = null, limit: Int = 25): Result<List<AniListMedia>> {
         return try {
             val jikanRes = jikanWithRetry {
@@ -128,23 +328,41 @@ class AniTrackRepository(
         }
     }
 
-    suspend fun fetchSeasonalAnime(limit: Int = 20): Result<List<AniListMedia>> {
+    suspend fun fetchBrowsePage(
+        query: String,
+        genreId: Int,
+        page: Int,
+        limit: Int = 24
+    ): Result<BrowsePageResult> {
+        val clean = query.trim().ifBlank { null }
+        val genreParam = genreId.takeIf { it > 0 }
         return try {
-            val jikanRes = jikanWithRetry {
-                jikanApi.getSeasonalNow(limit = limit)
-            }.data
+            val res = jikanWithRetry {
+                jikanApi.searchAnime(
+                    page = page.coerceAtLeast(1),
+                    query = clean,
+                    genres = genreParam,
+                    orderBy = if (clean == null) "members" else null,
+                    sort = if (clean == null) "desc" else null,
+                    limit = limit,
+                    sfw = true
+                )
+            }
+            val items = res.data
                 .map { it.toAniListMedia() }
                 .filter { it.id > 0 }
-            if (jikanRes.isNotEmpty()) {
-                Result.success(jikanRes)
-            } else {
-                fetchAniListFallback(sort = "TRENDING_DESC", search = null, perPage = limit)
-            }
+                .distinctBy { it.id }
+            Result.success(
+                BrowsePageResult(
+                    items = items,
+                    hasNextPage = res.pagination?.hasNextPage == true
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Jikan fetchSeasonalAnime failed, falling back to AniList", e)
-            fetchAniListFallback(sort = "TRENDING_DESC", search = null, perPage = limit)
+            Log.w(TAG, "Jikan fetchBrowsePage failed (q=$clean genre=$genreParam page=$page)", e)
+            Result.failure(e)
         }
     }
 
@@ -153,6 +371,7 @@ class AniTrackRepository(
         return try {
             val jikanRes = jikanWithRetry {
                 jikanApi.searchAnime(
+                    page = 1,
                     query = clean.ifBlank { null },
                     orderBy = if (clean.isBlank()) "popularity" else "members",
                     sort = if (clean.isBlank()) "asc" else "desc",
@@ -220,6 +439,25 @@ class AniTrackRepository(
         }
     }
 
+    suspend fun fetchAnimeStreamingLinks(animeId: Int): Result<List<StreamingLink>> {
+        return try {
+            val links = jikanWithRetry { jikanApi.getAnimeStreaming(animeId) }.data
+                .mapNotNull { dto ->
+                    val name = dto.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    val url = dto.url?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                        ?: return@mapNotNull null
+                    StreamingLink(name = name, url = url)
+                }
+                .distinctBy { it.url }
+            Result.success(links)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load streaming links for anime $animeId", e)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun fetchAniListFallback(
         sort: String,
         search: String?,
@@ -279,6 +517,11 @@ class AniTrackRepository(
                     "rankVersion" to RankSystem.RANK_VERSION.toLong(),
                     "lastNotifiedLevel" to 1L,
                     "lastNotifiedRank" to initialRank,
+                    "idx" to emptyMap<String, String>(),
+                    "statusCnt" to emptyMap<String, Long>(),
+                    "genreCnt" to emptyMap<String, Long>(),
+                    "favAnime" to emptyList<Map<String, Any>>(),
+                    "statsMigrated" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
@@ -301,7 +544,8 @@ class AniTrackRepository(
                     prestige = 0L,
                     rankVersion = RankSystem.RANK_VERSION.toLong(),
                     lastNotifiedLevel = 1L,
-                    lastNotifiedRank = initialRank
+                    lastNotifiedRank = initialRank,
+                    statsMigrated = true
                 )
             } else {
                 isNewUser = false
@@ -375,6 +619,9 @@ class AniTrackRepository(
                     "reviews" to profile.reviews.coerceAtLeast(0L),
                     "verified" to if (isAdmin) profile.verified else false,
                     "customTitle" to profile.customTitle?.take(50),
+                    "statusCnt" to profile.statusCnt,
+                    "genreCnt" to profile.genreCnt,
+                    "favAnime" to serializeFavAnimeList(profile.favAnime),
                     "publicVisible" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
@@ -393,6 +640,9 @@ class AniTrackRepository(
                     "episodes" to profile.episodes.coerceAtLeast(0L),
                     "reviews" to profile.reviews.coerceAtLeast(0L),
                     "customTitle" to profile.customTitle?.take(50),
+                    "statusCnt" to profile.statusCnt,
+                    "genreCnt" to profile.genreCnt,
+                    "favAnime" to serializeFavAnimeList(profile.favAnime),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 lbRef.update(updatePayload).await()
@@ -423,10 +673,12 @@ class AniTrackRepository(
         )
     }
 
-    fun observeWatchlist(userId: String): Flow<List<WatchlistEntry>> = flow {
+    fun observeContinueWatching(userId: String): Flow<List<WatchlistEntry>> = flow {
         val path = "users/$userId/watchlist"
         emitAll(
             db.collection("users").document(userId).collection("watchlist")
+                .whereEqualTo("status", WatchStatus.WATCHING.name)
+                .limit(12)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -441,24 +693,92 @@ class AniTrackRepository(
         )
     }
 
-    fun observePublicWatchlist(targetUid: String, currentUid: String): Flow<List<WatchlistEntry>> = flow {
+    suspend fun fetchMyWatchlistPage(
+        userId: String,
+        status: WatchStatus?,
+        lastDoc: DocumentSnapshot?,
+        pageSize: Int = 24
+    ): Result<WatchlistPageResult> {
+        val path = "users/$userId/watchlist"
+        return try {
+            var query: Query = db.collection("users").document(userId).collection("watchlist")
+            if (status != null) {
+                query = query.whereEqualTo("status", status.name)
+            }
+            if (lastDoc != null) {
+                query = query.startAfter(lastDoc)
+            }
+            val snap = query.limit(pageSize.toLong()).get().await()
+            val items = snap.toObjects(
+                WatchlistEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(
+                WatchlistPageResult(
+                    items = items,
+                    lastSnapshot = snap.documents.lastOrNull(),
+                    hasMore = snap.documents.size >= pageSize
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPublicWatchlistPage(
+        targetUid: String,
+        lastDoc: DocumentSnapshot?,
+        pageSize: Int = 24
+    ): Result<WatchlistPageResult> {
         val path = "leaderboard/$targetUid/watchlist"
-        emitAll(
-            db.collection("leaderboard").document(targetUid).collection("watchlist")
+        return try {
+            var query: Query = db.collection("leaderboard").document(targetUid).collection("watchlist")
                 .whereEqualTo("publicVisible", true)
-                .limit(100)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        WatchlistEntry::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    handleFlowError(error, OperationType.LIST, path, currentUid)
-                    throw error
-                }
-        )
+            if (lastDoc != null) {
+                query = query.startAfter(lastDoc)
+            }
+            val snap = query.limit(pageSize.toLong()).get().await()
+            val items = snap.toObjects(
+                WatchlistEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(
+                WatchlistPageResult(
+                    items = items,
+                    lastSnapshot = snap.documents.lastOrNull(),
+                    hasMore = snap.documents.size >= pageSize
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMyWatchlistEntry(userId: String, animeId: Int): Result<WatchlistEntry?> {
+        val path = "users/$userId/watchlist/$animeId"
+        return try {
+            val snap = db.collection("users").document(userId)
+                .collection("watchlist").document(animeId.toString())
+                .get().await()
+            val entry = if (snap.exists()) {
+                snap.toObject(
+                    WatchlistEntry::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+            Result.success(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
     }
 
     fun observeLeaderboard(userId: String): Flow<List<LeaderboardEntry>> = flow {
@@ -498,6 +818,28 @@ class AniTrackRepository(
                         CommunityPost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeAnimeReviews(animeId: Int, userId: String): Flow<List<CommunityPost>> = flow {
+        val path = "posts"
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("animeId", animeId.toLong())
+                .limit(50)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CommunityPost::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.type == "review" && it.publicVisible }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, userId)
@@ -695,7 +1037,125 @@ class AniTrackRepository(
         }
     }
 
-    // --- Watchlist & Stats Sync ---
+    // --- One-time Stats Counter Backfill & Atomic Server-Delta Watchlist Sync ---
+    suspend fun migrateStatsCountersIfNeeded(userId: String): Result<Boolean> {
+        val path = "users/$userId"
+        return try {
+            val activeUid = requireUserId()
+            require(activeUid == userId) { "UID mismatch during stats migration." }
+            val userRef = db.collection("users").document(activeUid)
+            val userSnap = userRef.getServerFirst()
+            if (!userSnap.exists() || userSnap.getBoolean("statsMigrated") == true) {
+                return Result.success(false)
+            }
+
+            val watchlistSnap = userRef.collection("watchlist").get().await()
+            val entries = watchlistSnap.toObjects(
+                WatchlistEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+
+            val idx = LinkedHashMap<String, String>()
+            val statusCnt = LinkedHashMap<String, Long>()
+            val genreCnt = LinkedHashMap<String, Long>()
+            var animeCount = 0L
+            var episodesSum = 0L
+
+            for (entry in entries) {
+                val st = entry.watchStatus
+                val aid = entry.animeId.takeIf { it > 0L }?.toString() ?: entry.id
+                if (aid.isNotBlank()) {
+                    idx[aid] = st.toCode()
+                }
+                statusCnt[st.statusKey] = (statusCnt[st.statusKey] ?: 0L) + 1L
+                episodesSum += entry.episodesWatched.coerceAtLeast(0L)
+                if (st == WatchStatus.COMPLETED) {
+                    animeCount++
+                    entry.genres.map { it.trim().take(40) }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .forEach { g ->
+                            genreCnt[g] = (genreCnt[g] ?: 0L) + 1L
+                        }
+                }
+            }
+
+            val computedLevel = RankSystem.levelFrom(animeCount.toInt()).toLong()
+            val computedPrestige = RankSystem.prestigeOf(animeCount.toInt()).toLong()
+            val rankLabel = RankSystem.getRank(computedLevel.toInt()).label.take(40)
+
+            val lbRef = db.collection("leaderboard").document(activeUid)
+            val lbSnap = lbRef.getServerFirst()
+            val batch = db.batch()
+
+            batch.update(
+                userRef,
+                mapOf(
+                    "idx" to idx,
+                    "statusCnt" to statusCnt,
+                    "genreCnt" to genreCnt,
+                    "animeCount" to animeCount,
+                    "episodes" to episodesSum,
+                    "level" to computedLevel,
+                    "prestige" to computedPrestige,
+                    "statsMigrated" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            if (lbSnap.exists()) {
+                batch.update(
+                    lbRef,
+                    mapOf(
+                        "statusCnt" to statusCnt,
+                        "genreCnt" to genreCnt,
+                        "animeCount" to animeCount,
+                        "episodes" to episodesSum,
+                        "level" to computedLevel,
+                        "prestige" to computedPrestige,
+                        "rankLabel" to rankLabel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                val profile = userSnap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                val createLbPayload = mapOf(
+                    "uid" to activeUid,
+                    "displayName" to (profile?.displayName?.ifBlank { "Otaku" } ?: "Otaku").take(80),
+                    "usernameKey" to profile?.usernameKey?.take(24),
+                    "nameSet" to (profile?.nameSet == true),
+                    "photoUrl" to sanitizeAvatarUrl(profile?.photoUrl),
+                    "bio" to (profile?.bio ?: "").take(300),
+                    "level" to computedLevel,
+                    "prestige" to computedPrestige,
+                    "rankLabel" to rankLabel,
+                    "animeCount" to animeCount,
+                    "episodes" to episodesSum,
+                    "reviews" to (profile?.reviews ?: 0L).coerceAtLeast(0L),
+                    "verified" to if (isCurrentUserAdmin()) (profile?.verified == true) else false,
+                    "customTitle" to profile?.customTitle?.take(50),
+                    "statusCnt" to statusCnt,
+                    "genreCnt" to genreCnt,
+                    "favAnime" to serializeFavAnimeList(profile?.favAnime.orEmpty()),
+                    "publicVisible" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(lbRef, createLbPayload)
+            }
+
+            batch.commit().await()
+            Result.success(entries.isNotEmpty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun upsertWatchlistItem(
         animeId: Int,
         title: String,
@@ -715,17 +1175,65 @@ class AniTrackRepository(
             val safeEpisodes = episodesWatched.coerceIn(0, 5000)
             val safeTotal = totalEpisodes.coerceIn(0, 5000)
             val safeScore = score.coerceIn(0, 10)
-            val safeGenres = genres.take(10)
+            val cleanedGenres = genres.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(10)
 
-            val privateRef = db.collection("users").document(activeUid)
-                .collection("watchlist").document(animeId.toString())
-            val publicRef = db.collection("leaderboard").document(activeUid)
-                .collection("watchlist").document(animeId.toString())
-            val existing = privateRef.get().await()
-            val publicExisting = publicRef.get().await()
+            val userRef = db.collection("users").document(activeUid)
+            val lbRef = db.collection("leaderboard").document(activeUid)
+            val privateRef = userRef.collection("watchlist").document(animeId.toString())
+            val publicRef = lbRef.collection("watchlist").document(animeId.toString())
+
+            val existing = privateRef.getServerFirst()
+            val publicExisting = publicRef.getServerFirst()
+            val userSnap = userRef.getServerFirst()
+            val lbSnap = lbRef.getServerFirst()
+
+            val prevEntry = if (existing.exists()) {
+                existing.toObject(
+                    WatchlistEntry::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+            val prevGenres = prevEntry?.genres
+                ?.map { it.trim().take(40) }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?.take(10)
+                .orEmpty()
+            val resolvedGenres = cleanedGenres.ifEmpty { prevGenres }
+
+            val dStatus = LinkedHashMap<WatchStatus, Long>()
+            val dGenre = LinkedHashMap<String, Long>()
+            if (prevEntry != null) {
+                val prevSt = prevEntry.watchStatus
+                dStatus[prevSt] = (dStatus[prevSt] ?: 0L) - 1L
+                if (prevSt == WatchStatus.COMPLETED) {
+                    prevGenres.forEach { g -> dGenre[g] = (dGenre[g] ?: 0L) - 1L }
+                }
+            }
+            dStatus[status] = (dStatus[status] ?: 0L) + 1L
+            if (status == WatchStatus.COMPLETED) {
+                resolvedGenres.forEach { g -> dGenre[g] = (dGenre[g] ?: 0L) + 1L }
+            }
+
+            val dCompleted = (if (status == WatchStatus.COMPLETED) 1L else 0L) -
+                (if (prevEntry?.watchStatus == WatchStatus.COMPLETED) 1L else 0L)
+            val dEpisodes = safeEpisodes.toLong() - (prevEntry?.episodesWatched ?: 0L).coerceAtLeast(0L)
+
+            val prevAnimeCount = (userSnap.getLong("animeCount") ?: 0L).coerceAtLeast(0L)
+            val prevEpisodes = (userSnap.getLong("episodes") ?: 0L).coerceAtLeast(0L)
+            val newAnimeCount = (prevAnimeCount + dCompleted).coerceAtLeast(0L)
+            val newEpisodes = (prevEpisodes + dEpisodes).coerceAtLeast(0L)
+            val safeDCompleted = newAnimeCount - prevAnimeCount
+            val safeDEpisodes = newEpisodes - prevEpisodes
+            val newLevel = RankSystem.levelFrom(newAnimeCount.toInt()).toLong()
+            val newPrestige = RankSystem.prestigeOf(newAnimeCount.toInt()).toLong()
+            val newRankLabel = RankSystem.getRank(newLevel.toInt()).label.take(40)
+
+            val curStatusMap = userSnap.readLongMap("statusCnt")
+            val curGenreMap = userSnap.readLongMap("genreCnt")
 
             val batch = db.batch()
-            if (!existing.exists()) {
+            if (prevEntry == null) {
                 val createMap = mapOf(
                     "userId" to activeUid,
                     "animeId" to animeId.toLong(),
@@ -735,7 +1243,7 @@ class AniTrackRepository(
                     "episodesWatched" to safeEpisodes.toLong(),
                     "totalEpisodes" to safeTotal.toLong(),
                     "score" to safeScore.toLong(),
-                    "genres" to safeGenres,
+                    "genres" to resolvedGenres,
                     "publicVisible" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -750,7 +1258,7 @@ class AniTrackRepository(
                     "episodesWatched" to safeEpisodes.toLong(),
                     "totalEpisodes" to safeTotal.toLong(),
                     "score" to safeScore.toLong(),
-                    "genres" to safeGenres,
+                    "genres" to resolvedGenres,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 batch.update(privateRef, updateMap)
@@ -766,7 +1274,7 @@ class AniTrackRepository(
                         "episodesWatched" to safeEpisodes.toLong(),
                         "totalEpisodes" to safeTotal.toLong(),
                         "score" to safeScore.toLong(),
-                        "genres" to safeGenres,
+                        "genres" to resolvedGenres,
                         "publicVisible" to true,
                         "createdAt" to (existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -774,9 +1282,94 @@ class AniTrackRepository(
                     batch.set(publicRef, createPublicMap)
                 }
             }
-            batch.commit().await()
 
-            recalculateAndSyncStats(activeUid)
+            val userFieldUpdates = mutableListOf<Pair<FieldPath, Any>>()
+            val lbFieldUpdates = mutableListOf<Pair<FieldPath, Any>>()
+
+            userFieldUpdates.add(FieldPath.of("idx", animeId.toString()) to status.toCode())
+            for ((st, delta) in dStatus) {
+                if (delta == 0L) continue
+                val cur = (curStatusMap[st.statusKey] ?: 0L).coerceAtLeast(0L)
+                val value: Any = if (delta < 0L && cur + delta < 0L) {
+                    0L
+                } else {
+                    FieldValue.increment(delta)
+                }
+                val fp = FieldPath.of("statusCnt", st.statusKey)
+                userFieldUpdates.add(fp to value)
+                lbFieldUpdates.add(fp to value)
+            }
+            for ((genre, delta) in dGenre) {
+                if (delta == 0L) continue
+                val cur = (curGenreMap[genre] ?: 0L).coerceAtLeast(0L)
+                val value: Any = if (delta < 0L && cur + delta < 0L) {
+                    0L
+                } else {
+                    FieldValue.increment(delta)
+                }
+                val fp = FieldPath.of("genreCnt", genre)
+                userFieldUpdates.add(fp to value)
+                lbFieldUpdates.add(fp to value)
+            }
+            if (safeDCompleted != 0L) {
+                userFieldUpdates.add(FieldPath.of("animeCount") to FieldValue.increment(safeDCompleted))
+                lbFieldUpdates.add(FieldPath.of("animeCount") to FieldValue.increment(safeDCompleted))
+            }
+            if (safeDEpisodes != 0L) {
+                userFieldUpdates.add(FieldPath.of("episodes") to FieldValue.increment(safeDEpisodes))
+                lbFieldUpdates.add(FieldPath.of("episodes") to FieldValue.increment(safeDEpisodes))
+            }
+            userFieldUpdates.add(FieldPath.of("level") to newLevel)
+            userFieldUpdates.add(FieldPath.of("prestige") to newPrestige)
+            userFieldUpdates.add(FieldPath.of("updatedAt") to FieldValue.serverTimestamp())
+            batch.updateFieldPaths(userRef, userFieldUpdates)
+
+            if (lbSnap.exists()) {
+                lbFieldUpdates.add(FieldPath.of("level") to newLevel)
+                lbFieldUpdates.add(FieldPath.of("prestige") to newPrestige)
+                lbFieldUpdates.add(FieldPath.of("rankLabel") to newRankLabel)
+                lbFieldUpdates.add(FieldPath.of("updatedAt") to FieldValue.serverTimestamp())
+                batch.updateFieldPaths(lbRef, lbFieldUpdates)
+            } else {
+                val nextStatusCnt = curStatusMap.toMutableMap().apply {
+                    for ((st, delta) in dStatus) {
+                        this[st.statusKey] = ((this[st.statusKey] ?: 0L) + delta).coerceAtLeast(0L)
+                    }
+                }
+                val nextGenreCnt = curGenreMap.toMutableMap().apply {
+                    for ((genre, delta) in dGenre) {
+                        this[genre] = ((this[genre] ?: 0L) + delta).coerceAtLeast(0L)
+                    }
+                }
+                val profile = userSnap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                val createLbPayload = mapOf(
+                    "uid" to activeUid,
+                    "displayName" to (profile?.displayName?.ifBlank { "Otaku" } ?: "Otaku").take(80),
+                    "usernameKey" to profile?.usernameKey?.take(24),
+                    "nameSet" to (profile?.nameSet == true),
+                    "photoUrl" to sanitizeAvatarUrl(profile?.photoUrl),
+                    "bio" to (profile?.bio ?: "").take(300),
+                    "level" to newLevel,
+                    "prestige" to newPrestige,
+                    "rankLabel" to newRankLabel,
+                    "animeCount" to newAnimeCount,
+                    "episodes" to newEpisodes,
+                    "reviews" to (profile?.reviews ?: 0L).coerceAtLeast(0L),
+                    "verified" to if (isCurrentUserAdmin()) (profile?.verified == true) else false,
+                    "customTitle" to profile?.customTitle?.take(50),
+                    "statusCnt" to nextStatusCnt,
+                    "genreCnt" to nextGenreCnt,
+                    "favAnime" to serializeFavAnimeList(profile?.favAnime.orEmpty()),
+                    "publicVisible" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(lbRef, createLbPayload)
+            }
+
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -791,17 +1384,100 @@ class AniTrackRepository(
         val docPath = "users/$uid/watchlist/$animeId"
         return try {
             val activeUid = requireUserId()
+            val userRef = db.collection("users").document(activeUid)
+            val lbRef = db.collection("leaderboard").document(activeUid)
+            val privateRef = userRef.collection("watchlist").document(animeId.toString())
+            val publicRef = lbRef.collection("watchlist").document(animeId.toString())
+
+            val existing = privateRef.getServerFirst()
+            val userSnap = userRef.getServerFirst()
+            val lbSnap = lbRef.getServerFirst()
+
             val batch = db.batch()
-            batch.delete(
-                db.collection("users").document(activeUid)
-                    .collection("watchlist").document(animeId.toString())
-            )
-            batch.delete(
-                db.collection("leaderboard").document(activeUid)
-                    .collection("watchlist").document(animeId.toString())
-            )
+            batch.delete(privateRef)
+            batch.delete(publicRef)
+
+            if (existing.exists()) {
+                val prevEntry = existing.toObject(
+                    WatchlistEntry::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                val prevStatus = prevEntry?.watchStatus ?: WatchStatus.WATCHING
+                val prevEpisodes = (prevEntry?.episodesWatched ?: 0L).coerceAtLeast(0L)
+                val prevGenres = prevEntry?.genres
+                    ?.map { it.trim().take(40) }
+                    ?.filter { it.isNotEmpty() }
+                    ?.distinct()
+                    ?.take(10)
+                    .orEmpty()
+
+                val dCompleted = if (prevStatus == WatchStatus.COMPLETED) -1L else 0L
+                val dEpisodes = -prevEpisodes
+
+                val prevAnimeCount = (userSnap.getLong("animeCount") ?: 0L).coerceAtLeast(0L)
+                val prevUserEpisodes = (userSnap.getLong("episodes") ?: 0L).coerceAtLeast(0L)
+                val newAnimeCount = (prevAnimeCount + dCompleted).coerceAtLeast(0L)
+                val newEpisodes = (prevUserEpisodes + dEpisodes).coerceAtLeast(0L)
+                val safeDCompleted = newAnimeCount - prevAnimeCount
+                val safeDEpisodes = newEpisodes - prevUserEpisodes
+                val newLevel = RankSystem.levelFrom(newAnimeCount.toInt()).toLong()
+                val newPrestige = RankSystem.prestigeOf(newAnimeCount.toInt()).toLong()
+                val newRankLabel = RankSystem.getRank(newLevel.toInt()).label.take(40)
+
+                val curStatusMap = userSnap.readLongMap("statusCnt")
+                val curGenreMap = userSnap.readLongMap("genreCnt")
+
+                val userUpdates = mutableListOf<Pair<FieldPath, Any>>()
+                val lbUpdates = mutableListOf<Pair<FieldPath, Any>>()
+
+                userUpdates.add(FieldPath.of("idx", animeId.toString()) to FieldValue.delete())
+
+                val curStVal = (curStatusMap[prevStatus.statusKey] ?: 0L).coerceAtLeast(0L)
+                val stValue: Any = if (curStVal > 0L) FieldValue.increment(-1L) else 0L
+                userUpdates.add(FieldPath.of("statusCnt", prevStatus.statusKey) to stValue)
+                lbUpdates.add(FieldPath.of("statusCnt", prevStatus.statusKey) to stValue)
+
+                if (prevStatus == WatchStatus.COMPLETED) {
+                    for (genre in prevGenres) {
+                        val curGVal = (curGenreMap[genre] ?: 0L).coerceAtLeast(0L)
+                        val gValue: Any = if (curGVal > 0L) FieldValue.increment(-1L) else 0L
+                        val fp = FieldPath.of("genreCnt", genre)
+                        userUpdates.add(fp to gValue)
+                        lbUpdates.add(fp to gValue)
+                    }
+                }
+
+                if (safeDCompleted != 0L) {
+                    userUpdates.add(FieldPath.of("animeCount") to FieldValue.increment(safeDCompleted))
+                    lbUpdates.add(FieldPath.of("animeCount") to FieldValue.increment(safeDCompleted))
+                }
+                if (safeDEpisodes != 0L) {
+                    userUpdates.add(FieldPath.of("episodes") to FieldValue.increment(safeDEpisodes))
+                    lbUpdates.add(FieldPath.of("episodes") to FieldValue.increment(safeDEpisodes))
+                }
+                userUpdates.add(FieldPath.of("level") to newLevel)
+                userUpdates.add(FieldPath.of("prestige") to newPrestige)
+                userUpdates.add(FieldPath.of("updatedAt") to FieldValue.serverTimestamp())
+                batch.updateFieldPaths(userRef, userUpdates)
+
+                if (lbSnap.exists()) {
+                    lbUpdates.add(FieldPath.of("level") to newLevel)
+                    lbUpdates.add(FieldPath.of("prestige") to newPrestige)
+                    lbUpdates.add(FieldPath.of("rankLabel") to newRankLabel)
+                    lbUpdates.add(FieldPath.of("updatedAt") to FieldValue.serverTimestamp())
+                    batch.updateFieldPaths(lbRef, lbUpdates)
+                }
+            } else if (userSnap.exists()) {
+                batch.update(
+                    userRef,
+                    FieldPath.of("idx", animeId.toString()),
+                    FieldValue.delete(),
+                    FieldPath.of("updatedAt"),
+                    FieldValue.serverTimestamp()
+                )
+            }
+
             batch.commit().await()
-            recalculateAndSyncStats(activeUid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -811,46 +1487,120 @@ class AniTrackRepository(
         }
     }
 
-    private suspend fun recalculateAndSyncStats(uid: String, reviewsDelta: Int = 0) {
-        val watchlistSnap = db.collection("users").document(uid)
-            .collection("watchlist").get().await()
-        val entries = watchlistSnap.toObjects(
-            WatchlistEntry::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        )
-        val animeCount = entries.count { it.watchStatus == WatchStatus.COMPLETED }
-        val episodesSum = entries.sumOf { it.episodesWatched.toInt().coerceAtLeast(0) }
+    suspend fun toggleFavoriteAnime(media: AniListMedia): Result<Boolean> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val docPath = "users/$uid"
+        return try {
+            val activeUid = requireUserId()
+            require(media.id >= 1) { "Invalid anime ID." }
+            val userRef = db.collection("users").document(activeUid)
+            val lbRef = db.collection("leaderboard").document(activeUid)
 
+            val userSnap = userRef.getServerFirst()
+            val lbSnap = lbRef.getServerFirst()
+
+            val currentFavs = userSnap.readFavAnimeList()
+            val targetId = media.id.toLong()
+            val alreadyFav = currentFavs.any { it.id == targetId }
+            val nextFavs: List<FavoriteAnime> = if (alreadyFav) {
+                currentFavs.filterNot { it.id == targetId }
+            } else {
+                if (currentFavs.size >= 5) {
+                    return Result.failure(IllegalStateException("Top 5 is full. Remove one first."))
+                }
+                val poster = (media.coverImage?.extraLarge ?: media.coverImage?.large)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+                val nextItem = FavoriteAnime(
+                    id = targetId,
+                    title = media.displayTitle.trim().ifBlank { "Anime #$targetId" }.take(200),
+                    poster = poster
+                )
+                currentFavs + nextItem
+            }
+
+            val serialized = serializeFavAnimeList(nextFavs)
+            val batch = db.batch()
+            batch.update(
+                userRef,
+                mapOf(
+                    "favAnime" to serialized,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (lbSnap.exists()) {
+                batch.update(
+                    lbRef,
+                    mapOf(
+                        "favAnime" to serialized,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                val profile = userSnap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                val safeLevel = (profile?.level ?: 1L).coerceIn(1L, RankSystem.MAX_LEVEL.toLong())
+                val safePrestige = (profile?.prestige ?: 0L).coerceIn(0L, 1000L)
+                val createLbPayload = mapOf(
+                    "uid" to activeUid,
+                    "displayName" to (profile?.displayName?.ifBlank { "Otaku" } ?: "Otaku").take(80),
+                    "usernameKey" to profile?.usernameKey?.take(24),
+                    "nameSet" to (profile?.nameSet == true),
+                    "photoUrl" to sanitizeAvatarUrl(profile?.photoUrl),
+                    "bio" to (profile?.bio ?: "").take(300),
+                    "level" to safeLevel,
+                    "prestige" to safePrestige,
+                    "rankLabel" to RankSystem.getRank(safeLevel.toInt()).label.take(40),
+                    "animeCount" to (profile?.animeCount ?: 0L).coerceAtLeast(0L),
+                    "episodes" to (profile?.episodes ?: 0L).coerceAtLeast(0L),
+                    "reviews" to (profile?.reviews ?: 0L).coerceAtLeast(0L),
+                    "verified" to if (isCurrentUserAdmin()) (profile?.verified == true) else false,
+                    "customTitle" to profile?.customTitle?.take(50),
+                    "statusCnt" to profile?.statusCnt.orEmpty(),
+                    "genreCnt" to profile?.genreCnt.orEmpty(),
+                    "favAnime" to serialized,
+                    "publicVisible" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(lbRef, createLbPayload)
+            }
+            batch.commit().await()
+            Result.success(!alreadyFav)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun adjustReviewCount(uid: String, reviewsDelta: Int) {
+        if (reviewsDelta == 0) return
         val userRef = db.collection("users").document(uid)
-        val userSnap = userRef.get().await()
-        val currentProfile = userSnap.toObject(
-            UserProfile::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        ) ?: return
-
-        val newReviews = (currentProfile.reviews.toInt() + reviewsDelta).coerceAtLeast(0)
-        val newLevel = RankSystem.levelFrom(animeCount)
-        val newPrestige = RankSystem.prestigeOf(animeCount)
-
-        userRef.update(
+        val lbRef = db.collection("leaderboard").document(uid)
+        val userSnap = userRef.getServerFirst()
+        val lbSnap = lbRef.getServerFirst()
+        val currentReviews = (userSnap.getLong("reviews") ?: 0L).coerceAtLeast(0L)
+        val nextReviews = (currentReviews + reviewsDelta.toLong()).coerceAtLeast(0L)
+        val batch = db.batch()
+        batch.update(
+            userRef,
             mapOf(
-                "animeCount" to animeCount.toLong(),
-                "episodes" to episodesSum.toLong(),
-                "reviews" to newReviews.toLong(),
-                "level" to newLevel.toLong(),
-                "prestige" to newPrestige.toLong(),
+                "reviews" to nextReviews,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        ).await()
-
-        val updatedProfile = currentProfile.copy(
-            animeCount = animeCount.toLong(),
-            episodes = episodesSum.toLong(),
-            reviews = newReviews.toLong(),
-            level = newLevel.toLong(),
-            prestige = newPrestige.toLong()
         )
-        syncLeaderboardEntry(updatedProfile)
+        if (lbSnap.exists()) {
+            batch.update(
+                lbRef,
+                mapOf(
+                    "reviews" to nextReviews,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        batch.commit().await()
     }
 
     suspend fun saveRankNotificationState(
@@ -1014,7 +1764,7 @@ class AniTrackRepository(
 
             docRef.set(payload.filterValues { it != null }).await()
             if (safeType == "review") {
-                recalculateAndSyncStats(activeUid, reviewsDelta = 1)
+                adjustReviewCount(activeUid, reviewsDelta = 1)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1025,11 +1775,109 @@ class AniTrackRepository(
         }
     }
 
+    suspend fun submitAnimeReview(
+        profile: UserProfile,
+        animeId: Int,
+        animeTitle: String,
+        animeCoverUrl: String?,
+        story: Double,
+        sound: Double,
+        art: Double,
+        text: String,
+        spoiler: Boolean
+    ): Result<Boolean> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val postId = "r_${uid}_$animeId"
+        val docPath = "posts/$postId"
+        return try {
+            val activeUid = requireUserId()
+            require(!profile.banned) { "Your account is suspended from posting." }
+            require(animeId >= 1) { "Invalid anime." }
+            val trimmed = text.trim().take(2000)
+            require(trimmed.length >= 10) { "Write at least 10 characters for a review." }
+
+            val safeStory = (story.coerceIn(0.0, 10.0) * 10.0).roundToInt() / 10.0
+            val safeSound = (sound.coerceIn(0.0, 10.0) * 10.0).roundToInt() / 10.0
+            val safeArt = (art.coerceIn(0.0, 10.0) * 10.0).roundToInt() / 10.0
+            val overallScore = (((safeStory + safeSound + safeArt) / 3.0) * 10.0).roundToInt() / 10.0
+
+            val safeLevel = profile.level.coerceIn(1L, RankSystem.MAX_LEVEL.toLong())
+            val safePrestige = profile.prestige.coerceIn(0L, 1000L)
+            val rankLabel = RankSystem.getRank(safeLevel.toInt()).label.take(40)
+            val ratingsMap = mapOf(
+                "story" to safeStory,
+                "sound" to safeSound,
+                "art" to safeArt
+            )
+
+            val actualPostId = "r_${activeUid}_$animeId"
+            val docRef = db.collection("posts").document(actualPostId)
+            val existing = docRef.get().await()
+            val isUpdate = existing.exists()
+
+            if (isUpdate) {
+                val updateMap = mapOf(
+                    "authorName" to profile.displayName.ifBlank { "Otaku" }.take(80),
+                    "authorPhotoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                    "authorLevel" to safeLevel,
+                    "authorPrestige" to safePrestige,
+                    "authorRankLabel" to rankLabel,
+                    "text" to trimmed,
+                    "ratings" to ratingsMap,
+                    "score" to overallScore,
+                    "spoiler" to spoiler,
+                    "editedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.update(updateMap).await()
+            } else {
+                val createMap = mapOf(
+                    "uid" to activeUid,
+                    "authorName" to profile.displayName.ifBlank { "Otaku" }.take(80),
+                    "authorPhotoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                    "authorLevel" to safeLevel,
+                    "authorPrestige" to safePrestige,
+                    "authorRankLabel" to rankLabel,
+                    "authorVerified" to if (isCurrentUserAdmin()) profile.verified else false,
+                    "type" to "review",
+                    "text" to trimmed,
+                    "animeId" to animeId.toLong(),
+                    "animeTitle" to animeTitle.trim().ifBlank { "Anime" }.take(200),
+                    "animeCoverUrl" to animeCoverUrl?.takeIf { it.isNotBlank() }?.take(500),
+                    "ratings" to ratingsMap,
+                    "score" to overallScore,
+                    "spoiler" to spoiler,
+                    "likesCount" to 0L,
+                    "commentsCount" to 0L,
+                    "publicVisible" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.set(createMap).await()
+                adjustReviewCount(activeUid, reviewsDelta = 1)
+            }
+            Result.success(isUpdate)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deletePost(postId: String): Result<Unit> {
         val docPath = "posts/$postId"
         return try {
-            requireUserId()
-            db.collection("posts").document(postId).delete().await()
+            val activeUid = requireUserId()
+            val docRef = db.collection("posts").document(postId)
+            val snap = docRef.get().await()
+            val wasMyReview = snap.exists() &&
+                snap.getString("uid") == activeUid &&
+                snap.getString("type") == "review"
+            docRef.delete().await()
+            if (wasMyReview) {
+                adjustReviewCount(activeUid, reviewsDelta = -1)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1219,6 +2067,11 @@ class AniTrackRepository(
                         "rankVersion" to RankSystem.RANK_VERSION.toLong(),
                         "lastNotifiedLevel" to 1L,
                         "lastNotifiedRank" to RankSystem.getRank(1).id,
+                        "idx" to emptyMap<String, String>(),
+                        "statusCnt" to emptyMap<String, Long>(),
+                        "genreCnt" to emptyMap<String, Long>(),
+                        "favAnime" to emptyList<Map<String, Any>>(),
+                        "statsMigrated" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     ).filterValues { it != null }
@@ -1254,6 +2107,9 @@ class AniTrackRepository(
                         "reviews" to (userSnap.getLong("reviews") ?: 0L).coerceAtLeast(0L),
                         "verified" to if (isAdmin) (userSnap.getBoolean("verified") == true) else false,
                         "customTitle" to userSnap.getString("customTitle")?.take(50),
+                        "statusCnt" to userSnap.readLongMap("statusCnt"),
+                        "genreCnt" to userSnap.readLongMap("genreCnt"),
+                        "favAnime" to serializeFavAnimeList(userSnap.readFavAnimeList()),
                         "publicVisible" to true,
                         "updatedAt" to FieldValue.serverTimestamp()
                     ).filterValues { it != null }
@@ -1404,7 +2260,7 @@ class AniTrackRepository(
                 mapOf(
                     "latestVersion" to safeVersion,
                     "notes" to safeNotes,
-                    "publishedBy" to "AniTrack Admin",
+                    "publishedBy" to "Aniriftia Admin",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1431,7 +2287,7 @@ class AniTrackRepository(
             val payload = mapOf(
                 "title" to safeTitle,
                 "message" to safeMessage,
-                "authorEmail" to "AniTrack Admin",
+                "authorEmail" to "Aniriftia Admin",
                 "active" to true,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -1546,6 +2402,8 @@ class AniTrackRepository(
 
     private companion object {
         const val TAG = "AniTrackRepo"
+        const val KEY_HOME_ROWS_CACHE = "home_rows_v1"
+        const val HOME_CACHE_TTL_MS = 6L * 3600L * 1000L
 
         val OFFLINE_FALLBACK_CATALOG = listOf(
             AniListMedia(

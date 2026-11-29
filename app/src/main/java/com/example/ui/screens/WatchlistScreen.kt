@@ -48,27 +48,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.style.TextAlign
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
 import com.example.data.network.AniListTitle
+import com.example.domain.ProfileAnalytics
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MythicGold
-import com.example.ui.viewmodel.UiState
+import com.example.ui.viewmodel.WatchlistPageUiState
 
 @Composable
 fun WatchlistScreen(
-    watchlistState: UiState<List<WatchlistEntry>>,
+    watchlistPageState: WatchlistPageUiState,
+    statusCnt: Map<String, Long>,
+    onSelectFilter: (WatchStatus?) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
     onIncrementEpisode: (WatchlistEntry) -> Unit,
     onRemoveEntry: (Int) -> Unit,
     onAnimeClick: (AniListMedia) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedFilter by remember { mutableStateOf<WatchStatus?>(null) }
-    val allEntries = (watchlistState as? UiState.Success)?.data.orEmpty()
+    val allCount = if (statusCnt.isEmpty() && watchlistPageState.selectedFilter == null) {
+        watchlistPageState.items.size
+    } else {
+        ProfileAnalytics.totalTrackedCount(statusCnt)
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyRow(
@@ -77,101 +90,150 @@ fun WatchlistScreen(
         ) {
             item {
                 FilterChip(
-                    selected = selectedFilter == null,
-                    onClick = { selectedFilter = null },
-                    label = { Text("All (${allEntries.size})") },
+                    selected = watchlistPageState.selectedFilter == null,
+                    onClick = { onSelectFilter(null) },
+                    label = { Text("All ($allCount)") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = AccentViolet.copy(alpha = 0.22f),
                         selectedLabelColor = AccentViolet
-                    )
+                    ),
+                    modifier = Modifier.testTag("watchlist_filter_all")
                 )
             }
             items(WatchStatus.entries) { status ->
-                val count = allEntries.count { it.watchStatus == status }
+                val count = ProfileAnalytics.statusCount(statusCnt, status)
                 FilterChip(
-                    selected = selectedFilter == status,
-                    onClick = { selectedFilter = status },
+                    selected = watchlistPageState.selectedFilter == status,
+                    onClick = { onSelectFilter(status) },
                     label = { Text("${status.label} ($count)") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = AccentViolet.copy(alpha = 0.22f),
                         selectedLabelColor = AccentViolet
-                    )
+                    ),
+                    modifier = Modifier.testTag("watchlist_filter_${status.shortCode}")
                 )
             }
         }
 
-        when (watchlistState) {
-            UiState.Loading -> {
+        when {
+            watchlistPageState.isInitialLoading -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = AccentViolet)
                 }
             }
-            is UiState.Error -> {
+            watchlistPageState.errorMessage != null && watchlistPageState.items.isEmpty() -> {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = watchlistState.message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-            is UiState.Success -> {
-                val itemsList = remember(watchlistState.data, selectedFilter) {
-                    if (selectedFilter == null) watchlistState.data
-                    else watchlistState.data.filter { it.watchStatus == selectedFilter }
-                }
-                if (itemsList.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.BookmarkBorder,
-                                contentDescription = null,
-                                tint = AccentViolet,
-                                modifier = Modifier.size(56.dp)
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = "Your list is empty",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Open any anime in Home or Browse to track episodes and level up your rank!",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = watchlistPageState.errorMessage,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentViolet),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("watchlist_retry_button")
+                        ) {
+                            Text("Retry")
                         }
                     }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(itemsList, key = { it.animeId }) { entry ->
-                            WatchlistCard(
-                                entry = entry,
-                                onClick = {
-                                    onAnimeClick(
-                                        AniListMedia(
-                                            id = entry.animeId.toInt(),
-                                            title = AniListTitle(english = entry.title),
-                                            coverImage = AniListCoverImage(
-                                                large = entry.coverUrl,
-                                                extraLarge = entry.coverUrl
-                                            ),
-                                            episodes = entry.totalEpisodes.toInt().takeIf { it > 0 },
-                                            genres = entry.genres
-                                        )
+                }
+            }
+            watchlistPageState.items.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.BookmarkBorder,
+                            contentDescription = null,
+                            tint = AccentViolet,
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (watchlistPageState.selectedFilter == null) {
+                                "Your list is empty"
+                            } else {
+                                "No ${watchlistPageState.selectedFilter.label} anime yet"
+                            },
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Open any anime in Home or Browse to track episodes and level up your rank!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(watchlistPageState.items, key = { it.animeId }) { entry ->
+                        WatchlistCard(
+                            entry = entry,
+                            onClick = {
+                                onAnimeClick(
+                                    AniListMedia(
+                                        id = entry.animeId.toInt(),
+                                        title = AniListTitle(english = entry.title),
+                                        coverImage = AniListCoverImage(
+                                            large = entry.coverUrl,
+                                            extraLarge = entry.coverUrl
+                                        ),
+                                        episodes = entry.totalEpisodes.toInt().takeIf { it > 0 },
+                                        genres = entry.genres
                                     )
-                                },
-                                onIncrementEpisode = { onIncrementEpisode(entry) },
-                                onRemove = { onRemoveEntry(entry.animeId.toInt()) }
-                            )
+                                )
+                            },
+                            onIncrementEpisode = { onIncrementEpisode(entry) },
+                            onRemove = { onRemoveEntry(entry.animeId.toInt()) }
+                        )
+                    }
+
+                    if (watchlistPageState.hasMore || watchlistPageState.isLoadingMore) {
+                        item(key = "watchlist_load_more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                OutlinedButton(
+                                    onClick = onLoadMore,
+                                    enabled = !watchlistPageState.isLoadingMore,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 320.dp)
+                                        .height(48.dp)
+                                        .testTag("watchlist_load_more_button")
+                                ) {
+                                    if (watchlistPageState.isLoadingMore) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = AccentViolet
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Loading more...")
+                                    } else {
+                                        Text("Load more", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

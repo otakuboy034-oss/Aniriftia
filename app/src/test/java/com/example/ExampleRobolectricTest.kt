@@ -2,7 +2,9 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.ReviewRatings
 import com.example.data.model.WatchStatus
+import com.example.data.model.formatRating1
 import com.example.domain.RankSystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +24,7 @@ class ExampleRobolectricTest {
     fun `read app name from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("AniTrack", appName)
+        assertEquals("Aniriftia", appName)
     }
 
     @Test
@@ -44,8 +46,10 @@ class ExampleRobolectricTest {
             3000 to (301 to "MASTER I"),
             4000 to (401 to "MASTER II"),
             5000 to (501 to "GRANDMASTER I"),
-            6000 to (601 to "MYTHIC"),
-            7000 to (701 to "GRANDMASTER II"),
+            5600 to (561 to "GRANDMASTER II"),
+            6000 to (601 to "GRANDMASTER II"),
+            6400 to (641 to "MYTHIC"),
+            7000 to (701 to "MYTHIC"),
             8000 to (801 to "BEYONDER"),
             9000 to (901 to "ARCHON"),
             10000 to (1001 to "OTAKU GOD"),
@@ -115,5 +119,17 @@ class ExampleRobolectricTest {
         assertFalse(RankSystem.isValidDisplayName("a"))
         assertFalse(RankSystem.isValidDisplayName("___"))
         assertFalse(RankSystem.isValidDisplayName("bad@email.com"))
+    }
+
+    @Test
+    fun `formatRating1 handles zero, half-steps, and decimals cleanly`() {
+        assertEquals("0", formatRating1(0.0))
+        assertEquals("7", formatRating1(7.0))
+        assertEquals("7.5", formatRating1(7.5))
+        assertEquals("10", formatRating1(10.0))
+        assertEquals("8.3", formatRating1((8.0 + 8.5 + 8.5) / 3.0))
+
+        val r = ReviewRatings(story = 9.0, sound = 8.5, art = 9.5)
+        assertEquals("9", formatRating1((r.story + r.sound + r.art) / 3.0))
     }
 }

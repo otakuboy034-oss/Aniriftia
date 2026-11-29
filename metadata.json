@@ -1,5 +1,5 @@
 {
-  "name": "AniTrack",
+  "name": "Aniriftia",
   "description": "Anime tracking, community reviews, leaderboard, and Mobile Legends-style rank badges with Google Sign-In and Admin dashboard.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

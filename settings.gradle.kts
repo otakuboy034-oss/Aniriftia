@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AniTrack"
+rootProject.name = "Aniriftia"
 
 include(":app")
