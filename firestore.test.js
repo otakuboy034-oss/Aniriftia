@@ -617,4 +617,157 @@ test("Profile counters (idx, statusCnt, genreCnt, statsMigrated) and Top 5 favAn
   );
 });
 
+test("Wallpapers: upload pending only, admin approval, scoped reads, download +1, atomic reports", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const t = nowPast();
+  const wpId = "wp_gojo_1";
+
+  // Unauthenticated cannot read or list wallpapers
+  await assertFails(unauthDb.collection("wallpapers").doc(wpId).get());
+  await assertFails(unauthDb.collection("wallpapers").where("status", "==", "approved").get());
+
+  // Alice cannot self-approve on create
+  await assertFails(
+    aliceDb.collection("wallpapers").doc(wpId).set({
+      uploaderUid: ALICE_UID,
+      uploaderName: "Alice Otaku",
+      uploaderLevel: 12,
+      title: "Gojo Infinity",
+      animeTitle: "Jujutsu Kaisen",
+      category: "Mobile",
+      imageUrl: "https://example.com/gojo.jpg",
+      status: "approved",
+      downloadsCount: 0,
+      reportsCount: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Alice cannot upload invalid image URL
+  await assertFails(
+    aliceDb.collection("wallpapers").doc(wpId).set({
+      uploaderUid: ALICE_UID,
+      uploaderName: "Alice Otaku",
+      uploaderLevel: 12,
+      title: "Gojo Infinity",
+      animeTitle: "Jujutsu Kaisen",
+      category: "Mobile",
+      imageUrl: "http://insecure.example.com/gojo.jpg",
+      status: "pending",
+      downloadsCount: 0,
+      reportsCount: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Alice creates valid pending wallpaper (data URI JPEG)
+  await assertSucceeds(
+    aliceDb.collection("wallpapers").doc(wpId).set({
+      uploaderUid: ALICE_UID,
+      uploaderName: "Alice Otaku",
+      uploaderLevel: 12,
+      title: "Gojo Infinity",
+      animeTitle: "Jujutsu Kaisen",
+      category: "Mobile",
+      imageUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBD",
+      status: "pending",
+      downloadsCount: 0,
+      reportsCount: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Bob cannot view Alice's pending wallpaper or list pending queue
+  await assertFails(bobDb.collection("wallpapers").doc(wpId).get());
+  await assertFails(bobDb.collection("wallpapers").where("status", "==", "pending").get());
+
+  // Alice can list her own uploads
+  await assertSucceeds(
+    aliceDb.collection("wallpapers").where("uploaderUid", "==", ALICE_UID).get()
+  );
+
+  // Non-admin Bob cannot approve
+  await assertFails(
+    bobDb.collection("wallpapers").doc(wpId).update({
+      status: "approved",
+      reviewedBy: "Bob",
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Admin can list pending and approve
+  await assertSucceeds(adminDb.collection("wallpapers").where("status", "==", "pending").get());
+  await assertSucceeds(
+    adminDb.collection("wallpapers").doc(wpId).update({
+      status: "approved",
+      reviewedBy: "Admin",
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Now Bob can list approved wallpapers & increment download count by +1
+  await assertSucceeds(bobDb.collection("wallpapers").where("status", "==", "approved").get());
+  await assertSucceeds(
+    bobDb.collection("wallpapers").doc(wpId).update({
+      downloadsCount: 1,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Bob cannot jump download count by +2
+  await assertFails(
+    bobDb.collection("wallpapers").doc(wpId).update({
+      downloadsCount: 3,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Bob cannot increment reportsCount without writing report doc
+  await assertFails(
+    bobDb.collection("wallpapers").doc(wpId).update({
+      reportsCount: 1,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Bob atomically reports wallpaper + increments reportsCount
+  const batch = bobDb.batch();
+  batch.set(bobDb.collection("wallpapers").doc(wpId).collection("reports").doc(BOB_UID), {
+    wallpaperId: wpId,
+    reporterUid: BOB_UID,
+    reporterName: "Bob Viewer",
+    reason: "Low Quality / Blurry",
+    details: "Blurry crop",
+    wallpaperTitle: "Gojo Infinity",
+    createdAt: nowPast(),
+  });
+  batch.update(bobDb.collection("wallpapers").doc(wpId), {
+    reportsCount: 1,
+    updatedAt: nowPast(),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Admin can view reports list & dismiss reports
+  await assertSucceeds(
+    adminDb.collection("wallpapers").doc(wpId).collection("reports").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("wallpapers").doc(wpId).update({
+      reportsCount: 0,
+      updatedAt: nowPast(),
+    })
+  );
+
+  // Bob cannot delete Alice's wallpaper; Alice can delete her own
+  await assertFails(bobDb.collection("wallpapers").doc(wpId).delete());
+  await assertSucceeds(aliceDb.collection("wallpapers").doc(wpId).delete());
+});
+
+
 

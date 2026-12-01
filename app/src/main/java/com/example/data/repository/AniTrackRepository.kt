@@ -15,6 +15,10 @@ import com.example.data.model.FollowingEntry
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.PostComment
 import com.example.data.model.UserProfile
+import com.example.data.model.WallpaperCategory
+import com.example.data.model.WallpaperItem
+import com.example.data.model.WallpaperReport
+import com.example.data.model.WallpaperStatus
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListApi
@@ -31,6 +35,7 @@ import com.example.data.network.StreamingLink
 import com.example.domain.AnimeEpisodeUtils
 import com.example.domain.ContentFilter
 import com.example.domain.RankSystem
+import com.example.domain.WallpaperUtils
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.Timestamp
@@ -54,6 +59,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import retrofit2.HttpException
@@ -1124,6 +1130,47 @@ class AniTrackRepository(
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observePublicUser(targetUid: String, currentUid: String): Flow<LeaderboardEntry?> = flow {
+        val path = "leaderboard/$targetUid"
+        emitAll(
+            db.collection("leaderboard").document(targetUid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        LeaderboardEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.takeIf { it.publicVisible || targetUid == currentUid }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.GET, path, currentUid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeUserReviews(targetUid: String, currentUid: String): Flow<List<CommunityPost>> = flow {
+        val path = "posts"
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("uid", targetUid)
+                .limit(100)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CommunityPost::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.publicVisible && it.type == "review" }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, currentUid)
                     throw error
                 }
         )
@@ -2639,6 +2686,286 @@ class AniTrackRepository(
                     )
                 ).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Admin-Approved Community Anime Wallpapers ---
+    fun observeApprovedWallpapers(userId: String): Flow<List<WallpaperItem>> = flow {
+        val path = "wallpapers"
+        emitAll(
+            db.collection("wallpapers")
+                .whereEqualTo("status", WallpaperStatus.APPROVED.raw)
+                .limit(120)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WallpaperItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeMyWallpapers(userId: String): Flow<List<WallpaperItem>> = flow {
+        val path = "wallpapers"
+        emitAll(
+            db.collection("wallpapers")
+                .whereEqualTo("uploaderUid", userId)
+                .limit(60)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WallpaperItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observePendingWallpapersForAdmin(userId: String): Flow<List<WallpaperItem>> = flow {
+        if (!isCurrentUserAdmin()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "wallpapers"
+        emitAll(
+            db.collection("wallpapers")
+                .whereEqualTo("status", WallpaperStatus.PENDING.raw)
+                .limit(80)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WallpaperItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeReportedWallpapersForAdmin(userId: String): Flow<List<WallpaperItem>> = flow {
+        if (!isCurrentUserAdmin()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "wallpapers"
+        emitAll(
+            db.collection("wallpapers")
+                .whereGreaterThan("reportsCount", 0L)
+                .limit(60)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WallpaperItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.reportsCount }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeWallpaperReports(wallpaperId: String, userId: String): Flow<List<WallpaperReport>> {
+        if (!isCurrentUserAdmin() || wallpaperId.isBlank()) return flowOf(emptyList())
+        val path = "wallpapers/$wallpaperId/reports"
+        return db.collection("wallpapers").document(wallpaperId).collection("reports")
+            .limit(50)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    WallpaperReport::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                handleFlowError(error, OperationType.LIST, path, userId)
+                throw error
+            }
+    }
+
+    suspend fun submitWallpaper(
+        profile: UserProfile,
+        title: String,
+        animeTitle: String,
+        category: WallpaperCategory,
+        imageUrl: String
+    ): Result<Unit> {
+        val docRef = db.collection("wallpapers").document()
+        val docPath = "wallpapers/${docRef.id}"
+        return try {
+            val uid = requireUserId()
+            val validationError = WallpaperUtils.validateSubmission(title, animeTitle, imageUrl)
+            require(validationError == null) { validationError ?: "Invalid wallpaper." }
+
+            val safeCategory = if (category == WallpaperCategory.ALL) WallpaperCategory.MOBILE else category
+            val payload = mapOf(
+                "uploaderUid" to uid,
+                "uploaderName" to profile.displayName.ifBlank { "Otaku" }.take(80),
+                "uploaderPhotoUrl" to sanitizeAvatarUrl(profile.photoUrl),
+                "uploaderLevel" to profile.level.coerceIn(0L, 1050L),
+                "title" to title.trim().take(120),
+                "animeTitle" to animeTitle.trim().take(120),
+                "category" to safeCategory.label,
+                "imageUrl" to imageUrl.trim(),
+                "status" to WallpaperStatus.PENDING.raw,
+                "downloadsCount" to 0L,
+                "reportsCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementWallpaperDownload(wallpaperId: String): Result<Unit> {
+        val docPath = "wallpapers/$wallpaperId"
+        return try {
+            requireUserId()
+            db.collection("wallpapers").document(wallpaperId).update(
+                mapOf(
+                    "downloadsCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reportWallpaper(
+        wallpaperId: String,
+        wallpaperTitle: String,
+        reporterProfile: UserProfile,
+        reason: String,
+        details: String
+    ): Result<Unit> {
+        val wpRef = db.collection("wallpapers").document(wallpaperId)
+        val docPath = "wallpapers/$wallpaperId"
+        return try {
+            val uid = requireUserId()
+            val safeReason = reason.trim().take(80)
+            require(safeReason.length >= 2) { "Please select a report reason." }
+            val reportRef = wpRef.collection("reports").document(uid)
+            if (reportRef.get().await().exists()) {
+                return Result.failure(IllegalStateException("You already reported this wallpaper."))
+            }
+
+            val cleanDetails = details.trim().take(300)
+            val reportPayload = buildMap<String, Any> {
+                put("wallpaperId", wallpaperId)
+                put("reporterUid", uid)
+                put("reporterName", reporterProfile.displayName.ifBlank { "Otaku" }.take(80))
+                put("reason", safeReason)
+                if (cleanDetails.isNotEmpty()) put("details", cleanDetails)
+                put("wallpaperTitle", wallpaperTitle.ifBlank { "Wallpaper" }.take(120))
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+
+            db.runBatch { batch ->
+                batch.set(reportRef, reportPayload)
+                batch.update(
+                    wpRef,
+                    mapOf(
+                        "reportsCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWallpaper(wallpaperId: String): Result<Unit> {
+        val docPath = "wallpapers/$wallpaperId"
+        return try {
+            requireUserId()
+            db.collection("wallpapers").document(wallpaperId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun moderateWallpaper(
+        wallpaperId: String,
+        approve: Boolean,
+        rejectionReason: String? = null
+    ): Result<Unit> {
+        val docPath = "wallpapers/$wallpaperId"
+        return try {
+            requireUserId()
+            require(isCurrentUserAdmin()) { "Admin privileges required." }
+            val patch = mutableMapOf<String, Any>(
+                "status" to if (approve) WallpaperStatus.APPROVED.raw else WallpaperStatus.REJECTED.raw,
+                "reviewedBy" to "Aniriftia Admin",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (approve) {
+                patch["rejectionReason"] = FieldValue.delete()
+            } else {
+                val safeReason = rejectionReason?.trim()?.ifBlank { null }?.take(200)
+                    ?: "Does not meet community wallpaper guidelines."
+                patch["rejectionReason"] = safeReason
+            }
+            db.collection("wallpapers").document(wallpaperId).update(patch).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun dismissWallpaperReports(wallpaperId: String): Result<Unit> {
+        val docPath = "wallpapers/$wallpaperId"
+        return try {
+            requireUserId()
+            require(isCurrentUserAdmin()) { "Admin privileges required." }
+            db.collection("wallpapers").document(wallpaperId).update(
+                mapOf(
+                    "reportsCount" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

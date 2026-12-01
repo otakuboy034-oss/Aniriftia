@@ -20,11 +20,13 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -36,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -45,9 +48,13 @@ import com.example.data.model.AppConfig
 import com.example.data.model.CatalogPick
 import com.example.data.model.CommunityPost
 import com.example.data.model.UserProfile
+import com.example.data.model.WallpaperItem
 import com.example.ui.components.RankBadge
+import com.example.ui.components.WallpaperImage
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.CrimsonDanger
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MythicGold
 import com.example.ui.viewmodel.UiState
 
@@ -57,6 +64,8 @@ fun AdminScreen(
     noticesState: UiState<List<AdminNotice>>,
     catalogPicksState: UiState<List<CatalogPick>>,
     postsState: UiState<List<CommunityPost>>,
+    pendingWallpapersState: UiState<List<WallpaperItem>>,
+    reportedWallpapersState: UiState<List<WallpaperItem>>,
     appConfig: AppConfig?,
     onPublishAppVersion: (String, String) -> Unit,
     onPublishNotice: (String, String) -> Unit,
@@ -64,6 +73,10 @@ fun AdminScreen(
     onPublishCatalogPick: (Int, String, String?, String, String, String) -> Unit,
     onDeleteCatalogPick: (String) -> Unit,
     onUpdateUserStatus: (String, Boolean, Boolean) -> Unit,
+    onApproveWallpaper: (String) -> Unit,
+    onRejectWallpaper: (String, String) -> Unit,
+    onDismissWallpaperReports: (String) -> Unit,
+    onDeleteWallpaper: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var versionTag by remember(appConfig?.latestVersion) { mutableStateOf(appConfig?.latestVersion ?: "2.0.0") }
@@ -82,6 +95,8 @@ fun AdminScreen(
     val postCount = (postsState as? UiState.Success)?.data?.size ?: 0
     val noticeCount = (noticesState as? UiState.Success)?.data?.size ?: 0
     val pickCount = (catalogPicksState as? UiState.Success)?.data?.size ?: 0
+    val pendingWallpapers = (pendingWallpapersState as? UiState.Success)?.data.orEmpty()
+    val reportedWallpapers = (reportedWallpapersState as? UiState.Success)?.data.orEmpty()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -120,8 +135,100 @@ fun AdminScreen(
                     ) {
                         AdminStatBox("USERS", userCount.toString(), Modifier.weight(1f))
                         AdminStatBox("POSTS", postCount.toString(), Modifier.weight(1f))
-                        AdminStatBox("NOTICES", noticeCount.toString(), Modifier.weight(1f))
+                        AdminStatBox("WALLPAPERS", (pendingWallpapers.size + reportedWallpapers.size).toString(), Modifier.weight(1f))
                         AdminStatBox("PICKS", pickCount.toString(), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Wallpaper Moderation Queue
+        if (pendingWallpapers.isNotEmpty() || reportedWallpapers.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = MythicGold)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Wallpaper Moderation (${pendingWallpapers.size} pending • ${reportedWallpapers.size} reported)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            items(pendingWallpapers, key = { "admin_wp_pending_${it.id}" }) { wp ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MythicGold.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            WallpaperImage(
+                                imageUrl = wp.imageUrl,
+                                contentDescription = wp.title,
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(74.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(wp.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("${wp.animeTitle} • ${wp.category}", style = MaterialTheme.typography.bodySmall, color = AccentViolet)
+                                Text("Submitted by ${wp.uploaderName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onApproveWallpaper(wp.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = Color(0xFF04261B)),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Text("Approve", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { onRejectWallpaper(wp.id, "Does not meet wallpaper quality guidelines.") },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Text("Reject", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+            items(reportedWallpapers, key = { "admin_wp_reported_${it.id}" }) { wp ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, CrimsonDanger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        WallpaperImage(
+                            imageUrl = wp.imageUrl,
+                            contentDescription = wp.title,
+                            modifier = Modifier
+                                .width(52.dp)
+                                .height(68.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(wp.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("${wp.reportsCount} report(s) • ${wp.animeTitle}", style = MaterialTheme.typography.bodySmall, color = CrimsonDanger)
+                        }
+                        OutlinedButton(onClick = { onDismissWallpaperReports(wp.id) }) {
+                            Text("Keep")
+                        }
+                        IconButton(onClick = { onDeleteWallpaper(wp.id) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove wallpaper", tint = CrimsonDanger)
+                        }
                     }
                 }
             }

@@ -61,11 +61,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,9 @@ import com.example.data.network.AnimeCharacterItem
 import com.example.data.network.RelatedAnimeItem
 import com.example.data.network.StreamingLink
 import com.example.domain.AnimeEpisodeUtils
+import com.example.domain.CommunitySortUtils
+import com.example.domain.FeedSortOption
+import com.example.ui.components.FeedSortDropdown
 import com.example.ui.components.PostCard
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.AccentPink
@@ -134,7 +139,8 @@ fun AnimeDetailDialog(
     onDeletePost: (String) -> Unit,
     onToggleLike: (String, Boolean) -> Unit,
     onAddComment: (String, String) -> Unit,
-    onDeleteComment: (String, String) -> Unit
+    onDeleteComment: (String, String) -> Unit,
+    onOpenAuthorProfile: (CommunityPost) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1088,20 +1094,44 @@ fun AnimeDetailDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
+                            var reviewSort by rememberSaveable { mutableStateOf(FeedSortOption.NEW) }
+                            val sortedReviews = remember(reviews, reviewSort) {
+                                val nowSeconds = System.currentTimeMillis() / 1000L
+                                CommunitySortUtils.sortPosts(reviews, reviewSort, nowSeconds)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Community Reviews (${sortedReviews.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FeedSortDropdown(
+                                    selectedSort = reviewSort,
+                                    onSelectSort = { reviewSort = it },
+                                    testTagPrefix = "anime_reviews"
+                                )
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                reviews.forEach { reviewPost ->
-                                    PostCard(
-                                        post = reviewPost,
-                                        currentUserId = currentUserId,
-                                        isAdmin = isAdmin,
-                                        likedFlow = remember(reviewPost.id) { observePostLiked(reviewPost.id) },
-                                        commentsFlow = remember(reviewPost.id) { observePostComments(reviewPost.id) },
-                                        onToggleLike = { currentlyLiked -> onToggleLike(reviewPost.id, currentlyLiked) },
-                                        onDeletePost = { onDeletePost(reviewPost.id) },
-                                        onAddComment = { commentText -> onAddComment(reviewPost.id, commentText) },
-                                        onDeleteComment = { commentId -> onDeleteComment(reviewPost.id, commentId) },
-                                        hideAnimeBanner = true
-                                    )
+                                sortedReviews.forEach { reviewPost ->
+                                    key(reviewPost.id) {
+                                        PostCard(
+                                            post = reviewPost,
+                                            currentUserId = currentUserId,
+                                            isAdmin = isAdmin,
+                                            likedFlow = remember(reviewPost.id) { observePostLiked(reviewPost.id) },
+                                            commentsFlow = remember(reviewPost.id) { observePostComments(reviewPost.id) },
+                                            onToggleLike = { currentlyLiked -> onToggleLike(reviewPost.id, currentlyLiked) },
+                                            onDeletePost = { onDeletePost(reviewPost.id) },
+                                            onAddComment = { commentText -> onAddComment(reviewPost.id, commentText) },
+                                            onDeleteComment = { commentId -> onDeleteComment(reviewPost.id, commentId) },
+                                            hideAnimeBanner = true,
+                                            onAuthorClick = onOpenAuthorProfile
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -29,8 +29,12 @@ class RankSystemUnitTest {
             1000 to (101 to "SEASONAL I"),
             2000 to (201 to "ELITE OTAKU I"),
             2500 to (251 to "ELITE OTAKU II"),
-            3000 to (301 to "MASTER I"),
-            4000 to (401 to "MASTER II"),
+            2800 to (281 to "LEGEND I"),
+            3000 to (301 to "LEGEND I"),
+            3300 to (331 to "LEGEND II"),
+            3800 to (381 to "MASTER I"),
+            4000 to (401 to "MASTER I"),
+            4350 to (436 to "MASTER II"),
             4900 to (491 to "GRANDMASTER I"),
             5000 to (501 to "GRANDMASTER I"),
             5600 to (561 to "GRANDMASTER II"),
@@ -54,10 +58,39 @@ class RankSystemUnitTest {
             assertNotNull("Drawable missing for $expectedRank", actualRank.drawableRes)
         }
 
-        // Verify exact tier ordering and level bounds for tiers 17, 18, 19
+        // Verify exact tier ordering and level bounds for tiers 13..19
+        val legend1 = RankSystem.RANKS[12]
+        val legend2 = RankSystem.RANKS[13]
+        val master1 = RankSystem.RANKS[14]
+        val master2 = RankSystem.RANKS[15]
         val gm1 = RankSystem.RANKS[16]
         val gm2 = RankSystem.RANKS[17]
         val mythic = RankSystem.RANKS[18]
+
+        assertEquals(13, legend1.tier)
+        assertEquals("LEGEND I", legend1.name)
+        assertEquals(281, legend1.minLevel)
+        assertEquals(330, legend1.maxLevel)
+        assertEquals(R.drawable.rank_14_legend_1, legend1.drawableRes)
+
+        assertEquals(14, legend2.tier)
+        assertEquals("LEGEND II", legend2.name)
+        assertEquals(331, legend2.minLevel)
+        assertEquals(380, legend2.maxLevel)
+        assertEquals(R.drawable.rank_16_legend_2, legend2.drawableRes)
+
+        assertEquals(15, master1.tier)
+        assertEquals("MASTER I", master1.name)
+        assertEquals(381, master1.minLevel)
+        assertEquals(435, master1.maxLevel)
+        assertEquals(R.drawable.rank_13_master_1, master1.drawableRes)
+
+        assertEquals(16, master2.tier)
+        assertEquals("MASTER II", master2.name)
+        assertEquals(436, master2.minLevel)
+        assertEquals(490, master2.maxLevel)
+        assertEquals(R.drawable.rank_15_master_2, master2.drawableRes)
+
         assertEquals(17, gm1.tier)
         assertEquals("GRANDMASTER I", gm1.name)
         assertEquals(491, gm1.minLevel)

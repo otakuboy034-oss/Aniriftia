@@ -229,6 +229,44 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["latestVersion", "notes", "publishedBy", "updatedAt"]
+    },
+    "WallpaperItem": {
+      "title": "WallpaperItem",
+      "description": "Community anime wallpaper submission moderated by admin (pending/approved/rejected).",
+      "type": "object",
+      "properties": {
+        "uploaderUid": { "type": "string" },
+        "uploaderName": { "type": "string" },
+        "uploaderPhotoUrl": { "type": "string" },
+        "uploaderLevel": { "type": "integer" },
+        "title": { "type": "string" },
+        "animeTitle": { "type": "string" },
+        "category": { "type": "string", "enum": ["Mobile", "Desktop", "Character", "Minimal", "Scenery"] },
+        "imageUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "rejectionReason": { "type": "string" },
+        "downloadsCount": { "type": "integer" },
+        "reportsCount": { "type": "integer" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uploaderUid", "uploaderName", "uploaderLevel", "title", "animeTitle", "category", "imageUrl", "status", "downloadsCount", "reportsCount", "createdAt", "updatedAt"]
+    },
+    "WallpaperReport": {
+      "title": "WallpaperReport",
+      "description": "User report submitted against an approved community wallpaper.",
+      "type": "object",
+      "properties": {
+        "wallpaperId": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "wallpaperTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["wallpaperId", "reporterUid", "reporterName", "reason", "wallpaperTitle", "createdAt"]
     }
   },
   "firestore": {
@@ -287,6 +325,14 @@
     "/config/{docId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
       "description": "Admin-published app version config."
+    },
+    "/wallpapers/{wallpaperId}": {
+      "schema": { "$ref": "#/entities/WallpaperItem" },
+      "description": "Community anime wallpapers with admin approval status."
+    },
+    "/wallpapers/{wallpaperId}/reports/{uid}": {
+      "schema": { "$ref": "#/entities/WallpaperReport" },
+      "description": "User moderation reports on community wallpapers."
     }
   }
 }

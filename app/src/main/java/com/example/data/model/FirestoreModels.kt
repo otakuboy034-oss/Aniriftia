@@ -254,3 +254,71 @@ data class AppConfig(
     val publishedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+enum class WallpaperCategory(val label: String) {
+    ALL("All"),
+    MOBILE("Mobile"),
+    DESKTOP("Desktop"),
+    CHARACTER("Character"),
+    MINIMAL("Minimal"),
+    SCENERY("Scenery");
+
+    companion object {
+        val UPLOAD_CATEGORIES: List<WallpaperCategory> = listOf(MOBILE, DESKTOP, CHARACTER, MINIMAL, SCENERY)
+
+        fun fromRaw(raw: String?): WallpaperCategory =
+            UPLOAD_CATEGORIES.firstOrNull { it.label.equals(raw?.trim(), ignoreCase = true) } ?: MOBILE
+    }
+}
+
+enum class WallpaperStatus(val raw: String, val label: String) {
+    PENDING("pending", "Pending Approval"),
+    APPROVED("approved", "Approved"),
+    REJECTED("rejected", "Rejected");
+
+    companion object {
+        fun fromRaw(raw: String?): WallpaperStatus =
+            entries.firstOrNull { it.raw.equals(raw?.trim(), ignoreCase = true) } ?: PENDING
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WallpaperItem(
+    @DocumentId val id: String = "",
+    val uploaderUid: String = "",
+    val uploaderName: String = "",
+    val uploaderPhotoUrl: String? = null,
+    val uploaderLevel: Long = 1L,
+    val title: String = "",
+    val animeTitle: String = "",
+    val category: String = WallpaperCategory.MOBILE.label,
+    val imageUrl: String = "",
+    val status: String = WallpaperStatus.PENDING.raw,
+    val rejectionReason: String? = null,
+    val downloadsCount: Long = 0L,
+    val reportsCount: Long = 0L,
+    val reviewedBy: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val wallpaperStatus: WallpaperStatus
+        get() = WallpaperStatus.fromRaw(status)
+
+    val wallpaperCategory: WallpaperCategory
+        get() = WallpaperCategory.fromRaw(category)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WallpaperReport(
+    @DocumentId val id: String = "",
+    val wallpaperId: String = "",
+    val reporterUid: String = "",
+    val reporterName: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val wallpaperTitle: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+

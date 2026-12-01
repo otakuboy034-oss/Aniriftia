@@ -229,6 +229,41 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidWallpaperImage(url) {
+      return url is string && (
+        (url.size() >= 12 && url.size() <= 600 && url.matches('^https://.*')) ||
+        (url.size() >= 30 && url.size() <= 480000 && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
+    function isValidWallpaper(data) {
+      return data.uploaderUid is string && data.uploaderUid.size() >= 1 && data.uploaderUid.size() <= 128 &&
+        data.uploaderName is string && data.uploaderName.size() >= 1 && data.uploaderName.size() <= 80 &&
+        (!('uploaderPhotoUrl' in data) || isValidAvatarUrl(data.uploaderPhotoUrl)) &&
+        data.uploaderLevel is int && data.uploaderLevel >= 0 && data.uploaderLevel <= 1050 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.animeTitle is string && data.animeTitle.size() >= 1 && data.animeTitle.size() <= 120 &&
+        data.category in ['Mobile', 'Desktop', 'Character', 'Minimal', 'Scenery'] &&
+        isValidWallpaperImage(data.imageUrl) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 200)) &&
+        data.downloadsCount is int && data.downloadsCount >= 0 && data.downloadsCount <= 10000000 &&
+        data.reportsCount is int && data.reportsCount >= 0 && data.reportsCount <= 100000 &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 80)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWallpaperReport(data) {
+      return data.wallpaperId is string && data.wallpaperId.size() >= 1 && data.wallpaperId.size() <= 128 &&
+        data.reporterUid is string && data.reporterUid.size() >= 1 && data.reporterUid.size() <= 128 &&
+        data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 80 &&
+        data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 80 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 300)) &&
+        data.wallpaperTitle is string && data.wallpaperTitle.size() >= 1 && data.wallpaperTitle.size() <= 120 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     // --- 1. Private User Profiles (Zero Email PII Stored) ---
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -539,6 +574,73 @@ service cloud.firestore {
         incoming().keys().hasOnly(['latestVersion', 'notes', 'publishedBy', 'updatedAt']) &&
         isValidAppConfig(incoming());
       allow delete: if isAdmin() && docId == 'app';
+    }
+
+    // --- 9. Admin-Approved Community Anime Wallpapers ---
+    match /wallpapers/{wallpaperId} {
+      allow get: if isValidId(wallpaperId) && isSignedIn() && (
+        isAdmin() ||
+        resource == null ||
+        existing().status == 'approved' ||
+        existing().uploaderUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().status == 'approved' ||
+        existing().uploaderUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(wallpaperId) &&
+        incoming().uploaderUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().downloadsCount == 0 &&
+        incoming().reportsCount == 0 &&
+        !('reviewedBy' in incoming()) &&
+        !('rejectionReason' in incoming()) &&
+        incoming().keys().hasAll(['uploaderUid', 'uploaderName', 'uploaderLevel', 'title', 'animeTitle', 'category', 'imageUrl', 'status', 'downloadsCount', 'reportsCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uploaderUid', 'uploaderName', 'uploaderPhotoUrl', 'uploaderLevel', 'title', 'animeTitle', 'category', 'imageUrl', 'status', 'downloadsCount', 'reportsCount', 'createdAt', 'updatedAt']) &&
+        isValidWallpaper(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(wallpaperId) &&
+        isValidWallpaper(incoming()) &&
+        incoming().uploaderUid == existing().uploaderUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().imageUrl == existing().imageUrl &&
+        (
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'reportsCount', 'updatedAt'])) ||
+          (existing().status == 'approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['downloadsCount', 'updatedAt']) &&
+            incoming().downloadsCount == existing().downloadsCount + 1) ||
+          (existing().status == 'approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['reportsCount', 'updatedAt']) &&
+            incoming().reportsCount == existing().reportsCount + 1 &&
+            existsAfter(/databases/$(database)/documents/wallpapers/$(wallpaperId)/reports/$(request.auth.uid)))
+        );
+
+      allow delete: if isValidId(wallpaperId) && isSignedIn() && (existing().uploaderUid == request.auth.uid || isAdmin());
+
+      match /reports/{uid} {
+        allow get: if isValidId(wallpaperId) && isValidId(uid) && isSignedIn() && (isOwner(uid) || isAdmin());
+        allow list: if isAdmin();
+
+        allow create: if isSignedIn() &&
+          isValidId(wallpaperId) &&
+          isValidId(uid) &&
+          isOwner(uid) &&
+          incoming().reporterUid == request.auth.uid &&
+          incoming().wallpaperId == wallpaperId &&
+          exists(/databases/$(database)/documents/wallpapers/$(wallpaperId)) &&
+          get(/databases/$(database)/documents/wallpapers/$(wallpaperId)).data.status == 'approved' &&
+          incoming().keys().hasAll(['wallpaperId', 'reporterUid', 'reporterName', 'reason', 'wallpaperTitle', 'createdAt']) &&
+          incoming().keys().hasOnly(['wallpaperId', 'reporterUid', 'reporterName', 'reason', 'details', 'wallpaperTitle', 'createdAt']) &&
+          isValidWallpaperReport(incoming());
+
+        allow update: if false;
+        allow delete: if isValidId(wallpaperId) && isValidId(uid) && isAdmin();
+      }
     }
   }
 }

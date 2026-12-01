@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +61,7 @@ import com.example.data.model.PostComment
 import com.example.data.model.formatRating1
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.MythicGold
 import com.example.ui.theme.NeonCyan
 import com.google.firebase.Timestamp
@@ -105,6 +107,7 @@ fun PostCard(
     onDeleteComment: (String) -> Unit,
     hideAnimeBanner: Boolean = false,
     onAnimeBannerClick: ((animeId: Int, title: String, coverUrl: String?) -> Unit)? = null,
+    onAuthorClick: ((CommunityPost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isLiked by likedFlow.collectAsStateWithLifecycle(initialValue = false)
@@ -115,6 +118,7 @@ fun PostCard(
 
     val isReview = post.type == "review"
     val ratings = post.ratings
+    val authorClickable = onAuthorClick != null && post.uid.isNotBlank()
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -128,25 +132,58 @@ fun PostCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AvatarImage(
-                    photoUrl = post.authorPhotoUrl,
-                    displayName = post.authorName,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(38.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(CircleShape)
-                )
-                Spacer(Modifier.width(10.dp))
+                        .clickable(enabled = authorClickable) {
+                            onAuthorClick?.invoke(post)
+                        }
+                        .testTag("post_author_avatar_${post.id}")
+                ) {
+                    AvatarImage(
+                        photoUrl = post.authorPhotoUrl,
+                        displayName = post.authorName,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (authorClickable) {
+                                    Modifier.border(1.dp, ElectricBlue.copy(alpha = 0.45f), CircleShape)
+                                } else Modifier
+                            )
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(post.authorName, style = MaterialTheme.typography.titleSmall)
-                        if (post.authorVerified) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                Icons.Rounded.Verified,
-                                contentDescription = "Verified",
-                                tint = NeonCyan,
-                                modifier = Modifier.size(15.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = authorClickable) {
+                                    onAuthorClick?.invoke(post)
+                                }
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                .testTag("post_author_name_${post.id}")
+                        ) {
+                            Text(
+                                text = post.authorName,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (post.authorVerified) {
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Rounded.Verified,
+                                    contentDescription = "Verified",
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -155,15 +192,26 @@ fun PostCard(
                                 if (post.editedAt != null) append(" · edited")
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                     Spacer(Modifier.height(2.dp))
-                    RankBadge(
-                        level = post.authorLevel.toInt(),
-                        prestige = post.authorPrestige.toInt(),
-                        compact = true
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = authorClickable) {
+                                onAuthorClick?.invoke(post)
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("post_author_rank_${post.id}")
+                    ) {
+                        RankBadge(
+                            level = post.authorLevel.toInt(),
+                            prestige = post.authorPrestige.toInt(),
+                            compact = true
+                        )
+                    }
                 }
                 if (post.uid == currentUserId || isAdmin) {
                     IconButton(

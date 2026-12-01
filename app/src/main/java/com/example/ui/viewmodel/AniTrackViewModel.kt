@@ -15,6 +15,9 @@ import com.example.data.model.FollowerEntry
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.PostComment
 import com.example.data.model.UserProfile
+import com.example.data.model.WallpaperCategory
+import com.example.data.model.WallpaperItem
+import com.example.data.model.WallpaperReport
 import com.example.data.model.WatchStatus
 import com.example.data.model.WatchlistEntry
 import com.example.data.network.AniListCoverImage
@@ -28,9 +31,12 @@ import com.example.data.repository.AniTrackRepository
 import com.example.domain.AnimeEpisodeUtils
 import com.example.domain.RankSystem
 import com.example.ui.components.encodeAvatarUriToDataUrl
+import com.example.ui.components.encodeWallpaperUriToDataUrl
+import com.example.ui.components.saveWallpaperToDevice
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -183,6 +189,37 @@ class AniTrackViewModel(
         MutableStateFlow<UiState<List<UserProfile>>>(UiState.Success(emptyList())).asStateFlow()
     }
 
+    val approvedWallpapersState: StateFlow<UiState<List<WallpaperItem>>> = repository.observeApprovedWallpapers(currentUserId)
+        .map<List<WallpaperItem>, UiState<List<WallpaperItem>>> { UiState.Success(it) }
+        .catch { emit(unwrapStreamError(it, "Failed to load wallpapers")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val myWallpapersState: StateFlow<UiState<List<WallpaperItem>>> = repository.observeMyWallpapers(currentUserId)
+        .map<List<WallpaperItem>, UiState<List<WallpaperItem>>> { UiState.Success(it) }
+        .catch { emit(unwrapStreamError(it, "Failed to load your uploads")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    val pendingWallpapersState: StateFlow<UiState<List<WallpaperItem>>> = if (isAdmin) {
+        repository.observePendingWallpapersForAdmin(currentUserId)
+            .map<List<WallpaperItem>, UiState<List<WallpaperItem>>> { UiState.Success(it) }
+            .catch { emit(unwrapStreamError(it, "Failed to load pending wallpapers")) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+    } else {
+        MutableStateFlow<UiState<List<WallpaperItem>>>(UiState.Success(emptyList())).asStateFlow()
+    }
+
+    val reportedWallpapersState: StateFlow<UiState<List<WallpaperItem>>> = if (isAdmin) {
+        repository.observeReportedWallpapersForAdmin(currentUserId)
+            .map<List<WallpaperItem>, UiState<List<WallpaperItem>>> { UiState.Success(it) }
+            .catch { emit(unwrapStreamError(it, "Failed to load reported wallpapers")) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+    } else {
+        MutableStateFlow<UiState<List<WallpaperItem>>>(UiState.Success(emptyList())).asStateFlow()
+    }
+
+    private val _isUploadingWallpaper = MutableStateFlow(false)
+    val isUploadingWallpaper: StateFlow<Boolean> = _isUploadingWallpaper.asStateFlow()
+
     // --- Home 4-Row Catalog (6h Cache) + Paginated Jikan Browse ---
     private val _airingState = MutableStateFlow<UiState<List<AniListMedia>>>(UiState.Loading)
     val airingState: StateFlow<UiState<List<AniListMedia>>> = _airingState.asStateFlow()
@@ -223,6 +260,9 @@ class AniTrackViewModel(
     private val _selectedPublicUser = MutableStateFlow<LeaderboardEntry?>(null)
     val selectedPublicUser: StateFlow<LeaderboardEntry?> = _selectedPublicUser.asStateFlow()
 
+    private val _publicUserState = MutableStateFlow<UiState<LeaderboardEntry>>(UiState.Loading)
+    val publicUserState: StateFlow<UiState<LeaderboardEntry>> = _publicUserState.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -253,6 +293,8 @@ class AniTrackViewModel(
     private var publicWatchlistCursor: DocumentSnapshot? = null
     private var publicWatchlistSeq: Long = 0L
     private val seenPublicWatchlistIds = mutableSetOf<Long>()
+    private var publicUserJob: Job? = null
+    private var activePublicUserId: String? = null
     private val mediaBackStack = ArrayDeque<AniListMedia>()
     private var detailSeq: Long = 0L
     private var recSeq: Long = 0L
@@ -922,14 +964,80 @@ class AniTrackViewModel(
     }
 
     fun openPublicProfile(user: LeaderboardEntry?) {
-        _selectedPublicUser.value = user
         if (user == null) {
+            publicUserJob?.cancel()
+            activePublicUserId = null
+            _selectedPublicUser.value = null
+            _publicUserState.value = UiState.Loading
             publicWatchlistSeq++
             publicWatchlistCursor = null
             seenPublicWatchlistIds.clear()
             _publicWatchlistPageState.value = PublicWatchlistPageUiState()
         } else {
-            loadPublicWatchlist(targetUid = user.uid, reset = true)
+            openPublicProfileById(targetUid = user.uid, seedEntry = user)
+        }
+    }
+
+    fun ensurePublicProfileLoaded(targetUid: String) {
+        if (targetUid.isBlank()) return
+        if (activePublicUserId == targetUid && _publicUserState.value !is UiState.Error) return
+        openPublicProfileById(targetUid = targetUid)
+    }
+
+    fun openPublicProfileById(
+        targetUid: String,
+        seedEntry: LeaderboardEntry? = null,
+        seedPost: CommunityPost? = null
+    ) {
+        val cleanUid = targetUid.trim()
+        if (cleanUid.isEmpty()) return
+
+        val cachedFromLeaderboard = (leaderboardState.value as? UiState.Success)
+            ?.data
+            ?.firstOrNull { it.uid == cleanUid }
+        val resolvedSeed = seedEntry ?: cachedFromLeaderboard ?: seedPost?.let { post ->
+            LeaderboardEntry(
+                id = cleanUid,
+                uid = cleanUid,
+                displayName = post.authorName.ifBlank { "Otaku" },
+                photoUrl = post.authorPhotoUrl,
+                level = post.authorLevel.coerceAtLeast(1L),
+                prestige = post.authorPrestige.coerceAtLeast(0L),
+                rankLabel = post.authorRankLabel.ifBlank { "NEWBIE I" },
+                verified = post.authorVerified
+            )
+        }
+
+        activePublicUserId = cleanUid
+        _selectedPublicUser.value = resolvedSeed
+        _publicUserState.value = if (resolvedSeed != null) {
+            UiState.Success(resolvedSeed)
+        } else {
+            UiState.Loading
+        }
+
+        loadPublicWatchlist(targetUid = cleanUid, reset = true)
+
+        publicUserJob?.cancel()
+        publicUserJob = viewModelScope.launch {
+            repository.observePublicUser(cleanUid, currentUserId)
+                .catch { err ->
+                    if (activePublicUserId == cleanUid && resolvedSeed == null) {
+                        _publicUserState.value = unwrapStreamError(err, "Failed to load user profile")
+                    }
+                }
+                .collect { entry ->
+                    if (activePublicUserId != cleanUid) return@collect
+                    if (entry != null) {
+                        _selectedPublicUser.value = entry
+                        _publicUserState.value = UiState.Success(entry)
+                    } else if (resolvedSeed != null) {
+                        _selectedPublicUser.value = resolvedSeed
+                        _publicUserState.value = UiState.Success(resolvedSeed)
+                    } else {
+                        _publicUserState.value = UiState.Error("User profile not found")
+                    }
+                }
         }
     }
 
@@ -1021,6 +1129,9 @@ class AniTrackViewModel(
 
     fun observeAnimeReviews(animeId: Int): Flow<List<CommunityPost>> =
         repository.observeAnimeReviews(animeId, currentUserId).catch { emit(emptyList()) }
+
+    fun observeUserReviews(targetUid: String): Flow<List<CommunityPost>> =
+        repository.observeUserReviews(targetUid, currentUserId).catch { emit(emptyList()) }
 
     fun clearToast() {
         _toastMessage.value = null
@@ -1388,6 +1499,129 @@ class AniTrackViewModel(
             repository.adminUpdateUserStatus(targetUid, verified, banned)
                 .onSuccess { _toastMessage.value = "User permissions updated" }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to update user" }
+        }
+    }
+
+    // --- Community Wallpapers Actions ---
+    fun observeWallpaperReports(wallpaperId: String): Flow<List<WallpaperReport>> =
+        repository.observeWallpaperReports(wallpaperId, currentUserId)
+            .catch { emit(emptyList()) }
+
+    fun submitWallpaperFromUri(
+        context: Context,
+        profile: UserProfile,
+        title: String,
+        animeTitle: String,
+        category: WallpaperCategory,
+        uri: Uri,
+        onSuccess: () -> Unit
+    ) {
+        if (_isUploadingWallpaper.value) return
+        viewModelScope.launch {
+            _isUploadingWallpaper.value = true
+            try {
+                val dataUrl = encodeWallpaperUriToDataUrl(context, uri)
+                if (dataUrl == null) {
+                    _toastMessage.value = "Could not process selected wallpaper image."
+                    return@launch
+                }
+                repository.submitWallpaper(profile, title, animeTitle, category, dataUrl)
+                    .onSuccess {
+                        _toastMessage.value = "Submitted for admin approval!"
+                        onSuccess()
+                    }
+                    .onFailure { _toastMessage.value = it.localizedMessage ?: "Upload failed" }
+            } finally {
+                _isUploadingWallpaper.value = false
+            }
+        }
+    }
+
+    fun submitWallpaperFromUrl(
+        profile: UserProfile,
+        title: String,
+        animeTitle: String,
+        category: WallpaperCategory,
+        imageUrl: String,
+        onSuccess: () -> Unit
+    ) {
+        if (_isUploadingWallpaper.value) return
+        viewModelScope.launch {
+            _isUploadingWallpaper.value = true
+            try {
+                repository.submitWallpaper(profile, title, animeTitle, category, imageUrl)
+                    .onSuccess {
+                        _toastMessage.value = "Submitted for admin approval!"
+                        onSuccess()
+                    }
+                    .onFailure { _toastMessage.value = it.localizedMessage ?: "Upload failed" }
+            } finally {
+                _isUploadingWallpaper.value = false
+            }
+        }
+    }
+
+    fun downloadWallpaper(context: Context, wallpaper: WallpaperItem) {
+        viewModelScope.launch {
+            saveWallpaperToDevice(context, wallpaper.imageUrl, wallpaper.title)
+                .onSuccess { savedMsg ->
+                    _toastMessage.value = savedMsg
+                    repository.incrementWallpaperDownload(wallpaper.id)
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to download wallpaper"
+                }
+        }
+    }
+
+    fun reportWallpaper(
+        wallpaper: WallpaperItem,
+        reporterProfile: UserProfile,
+        reason: String,
+        details: String,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.reportWallpaper(wallpaper.id, wallpaper.title, reporterProfile, reason, details)
+                .onSuccess {
+                    _toastMessage.value = "Wallpaper reported to admins"
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to submit report"
+                }
+        }
+    }
+
+    fun deleteWallpaper(wallpaperId: String) {
+        viewModelScope.launch {
+            repository.deleteWallpaper(wallpaperId)
+                .onSuccess { _toastMessage.value = "Wallpaper deleted" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to delete wallpaper" }
+        }
+    }
+
+    fun approveWallpaper(wallpaperId: String) {
+        viewModelScope.launch {
+            repository.moderateWallpaper(wallpaperId, approve = true)
+                .onSuccess { _toastMessage.value = "Wallpaper approved and published!" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to approve wallpaper" }
+        }
+    }
+
+    fun rejectWallpaper(wallpaperId: String, reason: String) {
+        viewModelScope.launch {
+            repository.moderateWallpaper(wallpaperId, approve = false, rejectionReason = reason)
+                .onSuccess { _toastMessage.value = "Wallpaper rejected" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to reject wallpaper" }
+        }
+    }
+
+    fun dismissWallpaperReports(wallpaperId: String) {
+        viewModelScope.launch {
+            repository.dismissWallpaperReports(wallpaperId)
+                .onSuccess { _toastMessage.value = "Reports cleared" }
+                .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to dismiss reports" }
         }
     }
 

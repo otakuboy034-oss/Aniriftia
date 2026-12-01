@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,13 +57,22 @@ import com.example.data.model.CommunityPost
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.PostComment
 import com.example.data.model.UserProfile
+import com.example.domain.CommunitySortUtils
+import com.example.domain.FeedContentFilter
+import com.example.domain.FeedSortOption
 import com.example.domain.RankSystem
 import com.example.ui.components.AvatarImage
+import com.example.ui.components.FeedSortDropdown
 import com.example.ui.components.PostCard
 import com.example.ui.components.RankBadge
 import com.example.ui.theme.AccentViolet
+import com.example.ui.theme.CosmicOutline
+import com.example.ui.theme.CosmicSurface2
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.MythicGold
 import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.flow.Flow
 
@@ -80,6 +92,7 @@ fun CommunityScreen(
     onAddComment: (String, String) -> Unit,
     onDeleteComment: (String, String) -> Unit,
     onOpenAnimeFromFeed: (animeId: Int, title: String, coverUrl: String?) -> Unit,
+    onOpenAuthorProfile: (CommunityPost) -> Unit,
     onOpenPublicProfile: (LeaderboardEntry) -> Unit,
     onToggleFollow: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -125,7 +138,8 @@ fun CommunityScreen(
                 onToggleLike = onToggleLike,
                 onAddComment = onAddComment,
                 onDeleteComment = onDeleteComment,
-                onOpenAnimeFromFeed = onOpenAnimeFromFeed
+                onOpenAnimeFromFeed = onOpenAnimeFromFeed,
+                onOpenAuthorProfile = onOpenAuthorProfile
             )
         } else {
             PeopleTab(
@@ -152,9 +166,22 @@ private fun FeedTab(
     onToggleLike: (String, Boolean) -> Unit,
     onAddComment: (String, String) -> Unit,
     onDeleteComment: (String, String) -> Unit,
-    onOpenAnimeFromFeed: (animeId: Int, title: String, coverUrl: String?) -> Unit
+    onOpenAnimeFromFeed: (animeId: Int, title: String, coverUrl: String?) -> Unit,
+    onOpenAuthorProfile: (CommunityPost) -> Unit
 ) {
     var postText by remember { mutableStateOf("") }
+    var selectedSort by rememberSaveable { mutableStateOf(FeedSortOption.NEW) }
+    var contentFilter by rememberSaveable { mutableStateOf(FeedContentFilter.ALL) }
+    val rawPosts = (postsState as? UiState.Success)?.data
+    val sortedPosts = remember(rawPosts, selectedSort, contentFilter) {
+        if (rawPosts == null) emptyList()
+        else CommunitySortUtils.filterAndSort(
+            posts = rawPosts,
+            filter = contentFilter,
+            sortOption = selectedSort,
+            nowSeconds = System.currentTimeMillis() / 1000L
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -210,6 +237,55 @@ private fun FeedTab(
             }
         }
 
+        // Filter & Sort Controls Row above the review/feed list
+        item(key = "feed_controls_row") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FeedContentFilter.entries.forEach { filter ->
+                        val active = filter == contentFilter
+                        FilterChip(
+                            selected = active,
+                            onClick = { contentFilter = filter },
+                            label = {
+                                Text(
+                                    text = filter.label,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricBlue.copy(alpha = 0.22f),
+                                selectedLabelColor = Color.White,
+                                containerColor = CosmicSurface2,
+                                labelColor = TextSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = active,
+                                borderColor = CosmicOutline,
+                                selectedBorderColor = ElectricBlueSoft
+                            ),
+                            modifier = Modifier.testTag("feed_filter_${filter.name.lowercase()}")
+                        )
+                    }
+                }
+
+                FeedSortDropdown(
+                    selectedSort = selectedSort,
+                    onSelectSort = { selectedSort = it },
+                    testTagPrefix = "feed"
+                )
+            }
+        }
+
         when (postsState) {
             UiState.Loading -> {
                 item {
@@ -224,7 +300,7 @@ private fun FeedTab(
                 }
             }
             is UiState.Success -> {
-                if (postsState.data.isEmpty()) {
+                if (sortedPosts.isEmpty()) {
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
@@ -232,7 +308,11 @@ private fun FeedTab(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "No posts yet. Be the first to share a thought or review an anime!",
+                                text = if (contentFilter == FeedContentFilter.REVIEWS) {
+                                    "No reviews yet. Open any anime to write a rated review!"
+                                } else {
+                                    "No posts yet. Be the first to share a thought or review an anime!"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(20.dp)
@@ -240,7 +320,7 @@ private fun FeedTab(
                         }
                     }
                 } else {
-                    items(postsState.data, key = { it.id }) { post ->
+                    items(sortedPosts, key = { it.id }) { post ->
                         PostCard(
                             post = post,
                             currentUserId = currentUserId,
@@ -251,7 +331,8 @@ private fun FeedTab(
                             onDeletePost = { onDeletePost(post.id) },
                             onAddComment = { commentText -> onAddComment(post.id, commentText) },
                             onDeleteComment = { commentId -> onDeleteComment(post.id, commentId) },
-                            onAnimeBannerClick = onOpenAnimeFromFeed
+                            onAnimeBannerClick = onOpenAnimeFromFeed,
+                            onAuthorClick = onOpenAuthorProfile
                         )
                     }
                 }

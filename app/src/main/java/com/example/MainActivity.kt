@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -99,10 +102,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.data.model.UserProfile
 import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
@@ -124,7 +129,8 @@ import com.example.ui.screens.BrowseScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProfileScreen
-import com.example.ui.screens.PublicProfileDialog
+import com.example.ui.screens.PublicProfileScreen
+import com.example.ui.screens.WallpapersScreen
 import com.example.ui.screens.WatchlistScreen
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
@@ -150,6 +156,10 @@ const val ROUTE_WATCHLIST = "watchlist"
 const val ROUTE_COMMUNITY = "community"
 const val ROUTE_PROFILE = "profile"
 const val ROUTE_ADMIN = "admin"
+const val ROUTE_WALLPAPERS = "wallpapers"
+const val ROUTE_USER_PROFILE = "user/{userId}"
+
+fun userProfileRoute(userId: String): String = "user/${Uri.encode(userId)}"
 
 private data class NavTab(
     val route: String,
@@ -219,6 +229,11 @@ private fun AniTrackMainShell(currentUserId: String) {
     val catalogPicksState by viewModel.catalogPicksState.collectAsStateWithLifecycle()
     val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
     val adminUsersState by viewModel.adminUsersState.collectAsStateWithLifecycle()
+    val approvedWallpapersState by viewModel.approvedWallpapersState.collectAsStateWithLifecycle()
+    val myWallpapersState by viewModel.myWallpapersState.collectAsStateWithLifecycle()
+    val pendingWallpapersState by viewModel.pendingWallpapersState.collectAsStateWithLifecycle()
+    val reportedWallpapersState by viewModel.reportedWallpapersState.collectAsStateWithLifecycle()
+    val isUploadingWallpaper by viewModel.isUploadingWallpaper.collectAsStateWithLifecycle()
 
     val airingState by viewModel.airingState.collectAsStateWithLifecycle()
     val popularState by viewModel.popularState.collectAsStateWithLifecycle()
@@ -233,7 +248,7 @@ private fun AniTrackMainShell(currentUserId: String) {
     val canNavigateDetailBack by viewModel.canNavigateDetailBack.collectAsStateWithLifecycle()
     val charactersState by viewModel.charactersState.collectAsStateWithLifecycle()
     val streamingLinksState by viewModel.streamingLinksState.collectAsStateWithLifecycle()
-    val selectedPublicUser by viewModel.selectedPublicUser.collectAsStateWithLifecycle()
+    val publicUserState by viewModel.publicUserState.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val welcomeEvent by viewModel.welcomeEvent.collectAsStateWithLifecycle()
     val rankChangeEvent by viewModel.rankChangeEvent.collectAsStateWithLifecycle()
@@ -253,6 +268,9 @@ private fun AniTrackMainShell(currentUserId: String) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val isPublicProfileRoute = currentDestination?.route == ROUTE_USER_PROFILE
+    val isWallpapersRoute = currentDestination?.route == ROUTE_WALLPAPERS
+    val hideShellChrome = isPublicProfileRoute || isWallpapersRoute
 
     var headerSearchOpen by rememberSaveable { mutableStateOf(false) }
     var headerQuery by rememberSaveable { mutableStateOf("") }
@@ -266,6 +284,19 @@ private fun AniTrackMainShell(currentUserId: String) {
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    fun openPublicProfileRoute(userId: String) {
+        if (userId.isBlank()) return
+        navController.navigate(userProfileRoute(userId)) {
+            launchSingleTop = true
+        }
+    }
+
+    fun openWallpapersRoute() {
+        navController.navigate(ROUTE_WALLPAPERS) {
+            launchSingleTop = true
         }
     }
 
@@ -373,6 +404,31 @@ private fun AniTrackMainShell(currentUserId: String) {
                             modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     }
+                    val wallpapersSelected = currentDestination?.route == ROUTE_WALLPAPERS
+                    NavigationDrawerItem(
+                        label = { Text("Wallpapers", fontWeight = FontWeight.SemiBold) },
+                        selected = wallpapersSelected,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            openWallpapersRoute()
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (wallpapersSelected) Icons.Rounded.Wallpaper else Icons.Outlined.Wallpaper,
+                                contentDescription = "Wallpapers"
+                            )
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = ElectricBlue.copy(alpha = 0.2f),
+                            selectedIconColor = ElectricBlueSoft,
+                            selectedTextColor = Color.White,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        ),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .testTag("drawer_wallpapers_item")
+                    )
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = CosmicOutline)
                     Spacer(Modifier.height(8.dp))
@@ -405,7 +461,8 @@ private fun AniTrackMainShell(currentUserId: String) {
                     containerColor = CosmicBg,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
-                        TopAppBar(
+                        if (!hideShellChrome) {
+                            TopAppBar(
                             navigationIcon = {
                                 IconButton(
                                     onClick = { scope.launch { drawerState.open() } },
@@ -539,9 +596,10 @@ private fun AniTrackMainShell(currentUserId: String) {
                                 containerColor = CosmicBg
                             )
                         )
+                        }
                     },
                     bottomBar = {
-                        if (!useRail) {
+                        if (!useRail && !hideShellChrome) {
                             FloatingBottomNavBar(
                                 tabs = tabs,
                                 currentDestination = currentDestination,
@@ -555,7 +613,7 @@ private fun AniTrackMainShell(currentUserId: String) {
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                    if (useRail) {
+                    if (useRail && !hideShellChrome) {
                         NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                             tabs.forEach { tab ->
                                 val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
@@ -666,7 +724,14 @@ private fun AniTrackMainShell(currentUserId: String) {
                                             )
                                         )
                                     },
-                                    onOpenPublicProfile = viewModel::openPublicProfile,
+                                    onOpenAuthorProfile = { post ->
+                                        viewModel.openPublicProfileById(post.uid, seedPost = post)
+                                        openPublicProfileRoute(post.uid)
+                                    },
+                                    onOpenPublicProfile = { entry ->
+                                        viewModel.openPublicProfile(entry)
+                                        openPublicProfileRoute(entry.uid)
+                                    },
                                     onToggleFollow = { targetUid, currentlyFollowing ->
                                         viewModel.toggleFollow(targetUid, fallbackProfile, currentlyFollowing)
                                     }
@@ -698,15 +763,107 @@ private fun AniTrackMainShell(currentUserId: String) {
                                         noticesState = noticesState,
                                         catalogPicksState = catalogPicksState,
                                         postsState = postsState,
+                                        pendingWallpapersState = pendingWallpapersState,
+                                        reportedWallpapersState = reportedWallpapersState,
                                         appConfig = appConfig,
                                         onPublishAppVersion = viewModel::publishAppVersion,
                                         onPublishNotice = viewModel::publishAdminNotice,
                                         onDeleteNotice = viewModel::deleteAdminNotice,
                                         onPublishCatalogPick = viewModel::publishCatalogPick,
                                         onDeleteCatalogPick = viewModel::deleteCatalogPick,
-                                        onUpdateUserStatus = viewModel::updateUserStatus
+                                        onUpdateUserStatus = viewModel::updateUserStatus,
+                                        onApproveWallpaper = viewModel::approveWallpaper,
+                                        onRejectWallpaper = viewModel::rejectWallpaper,
+                                        onDismissWallpaperReports = viewModel::dismissWallpaperReports,
+                                        onDeleteWallpaper = viewModel::deleteWallpaper
                                     )
                                 }
+                            }
+                            composable(ROUTE_WALLPAPERS) {
+                                WallpapersScreen(
+                                    activeProfile = fallbackProfile,
+                                    currentUserId = currentUserId,
+                                    isAdmin = viewModel.isAdmin,
+                                    approvedWallpapersState = approvedWallpapersState,
+                                    myWallpapersState = myWallpapersState,
+                                    pendingWallpapersState = pendingWallpapersState,
+                                    reportedWallpapersState = reportedWallpapersState,
+                                    isUploadingWallpaper = isUploadingWallpaper,
+                                    observeWallpaperReports = viewModel::observeWallpaperReports,
+                                    onBack = { navController.popBackStack() },
+                                    onUploadFromUri = { title, animeTitle, category, uri, onDone ->
+                                        viewModel.submitWallpaperFromUri(
+                                            context = context,
+                                            profile = fallbackProfile,
+                                            title = title,
+                                            animeTitle = animeTitle,
+                                            category = category,
+                                            uri = uri,
+                                            onSuccess = onDone
+                                        )
+                                    },
+                                    onUploadFromUrl = { title, animeTitle, category, imageUrl, onDone ->
+                                        viewModel.submitWallpaperFromUrl(
+                                            profile = fallbackProfile,
+                                            title = title,
+                                            animeTitle = animeTitle,
+                                            category = category,
+                                            imageUrl = imageUrl,
+                                            onSuccess = onDone
+                                        )
+                                    },
+                                    onDownload = { wallpaper ->
+                                        viewModel.downloadWallpaper(context, wallpaper)
+                                    },
+                                    onReport = { wallpaper, reason, details, onDone ->
+                                        viewModel.reportWallpaper(wallpaper, fallbackProfile, reason, details, onDone)
+                                    },
+                                    onDelete = viewModel::deleteWallpaper,
+                                    onApprove = viewModel::approveWallpaper,
+                                    onReject = viewModel::rejectWallpaper,
+                                    onDismissReports = viewModel::dismissWallpaperReports
+                                )
+                            }
+                            composable(
+                                route = ROUTE_USER_PROFILE,
+                                arguments = listOf(navArgument("userId") { type = NavType.StringType })
+                            ) { backStackEntry ->
+                                val targetUid = backStackEntry.arguments?.getString("userId").orEmpty()
+                                LaunchedEffect(targetUid) {
+                                    viewModel.ensurePublicProfileLoaded(targetUid)
+                                }
+                                PublicProfileScreen(
+                                    userId = targetUid,
+                                    publicUserState = publicUserState,
+                                    currentUserId = currentUserId,
+                                    isAdmin = viewModel.isAdmin,
+                                    followingUids = myFollowing,
+                                    viewerGenreCnt = viewerGenreCnt,
+                                    publicWatchlistState = publicWatchlistPageState,
+                                    publicFavoritesFlow = remember(targetUid) { viewModel.observePublicFavorites(targetUid) },
+                                    publicFollowersFlow = remember(targetUid) { viewModel.observePublicFollowers(targetUid) },
+                                    userReviewsFlow = remember(targetUid) { viewModel.observeUserReviews(targetUid) },
+                                    observePostLiked = viewModel::observePostLiked,
+                                    observePostComments = viewModel::observePostComments,
+                                    onToggleLike = viewModel::toggleLike,
+                                    onDeletePost = viewModel::deletePost,
+                                    onAddComment = { postId, commentText ->
+                                        viewModel.addComment(postId, fallbackProfile, commentText)
+                                    },
+                                    onDeleteComment = viewModel::deleteComment,
+                                    onLoadMoreWatchlist = viewModel::loadMorePublicWatchlist,
+                                    onRetryWatchlist = viewModel::retryPublicWatchlist,
+                                    onRetryProfile = { viewModel.openPublicProfileById(targetUid) },
+                                    onBack = { navController.popBackStack() },
+                                    onToggleFollow = { user, currentlyFollowing ->
+                                        viewModel.toggleFollow(user.uid, fallbackProfile, currentlyFollowing)
+                                    },
+                                    onAnimeClick = { viewModel.selectMedia(it) },
+                                    onOpenUserProfile = { entry ->
+                                        viewModel.openPublicProfile(entry)
+                                        openPublicProfileRoute(entry.uid)
+                                    }
+                                )
                             }
                         }
                     }
@@ -792,25 +949,6 @@ private fun AniTrackMainShell(currentUserId: String) {
             )
         }
 
-        val publicUser = selectedPublicUser
-        if (publicUser != null) {
-            val isFollowing = publicUser.uid in myFollowing
-            PublicProfileDialog(
-                user = publicUser,
-                isMe = publicUser.uid == currentUserId,
-                isFollowing = isFollowing,
-                viewerGenreCnt = viewerGenreCnt,
-                publicWatchlistState = publicWatchlistPageState,
-                publicFavoritesFlow = remember(publicUser.uid) { viewModel.observePublicFavorites(publicUser.uid) },
-                publicFollowersFlow = remember(publicUser.uid) { viewModel.observePublicFollowers(publicUser.uid) },
-                onLoadMoreWatchlist = viewModel::loadMorePublicWatchlist,
-                onRetryWatchlist = viewModel::retryPublicWatchlist,
-                onDismiss = { viewModel.openPublicProfile(null) },
-                onToggleFollow = { viewModel.toggleFollow(publicUser.uid, fallbackProfile, isFollowing) },
-                onAnimeClick = { viewModel.selectMedia(it) }
-            )
-        }
-
         val detailMedia = selectedMedia
         if (detailMedia != null) {
             val favCharIds = remember(myFavoritesState) {
@@ -873,7 +1011,12 @@ private fun AniTrackMainShell(currentUserId: String) {
                 onAddComment = { postId, commentText ->
                     viewModel.addComment(postId, fallbackProfile, commentText)
                 },
-                onDeleteComment = viewModel::deleteComment
+                onDeleteComment = viewModel::deleteComment,
+                onOpenAuthorProfile = { post ->
+                    viewModel.selectMedia(null)
+                    viewModel.openPublicProfileById(post.uid, seedPost = post)
+                    openPublicProfileRoute(post.uid)
+                }
             )
         }
 
