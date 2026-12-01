@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,13 +30,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -69,6 +75,7 @@ import com.example.data.network.AniListMedia
 import com.example.data.network.AniListTitle
 import com.example.data.network.JikanGenres
 import com.example.domain.AnimeEpisodeUtils
+import com.example.ui.components.CatalogLoadingView
 import com.example.ui.components.HeroSlideItem
 import com.example.ui.components.HomeHeroCarousel
 import com.example.ui.components.RankProgressCard
@@ -77,8 +84,12 @@ import com.example.ui.components.StatusBadgePill
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CosmicBg
+import com.example.ui.theme.CosmicSurface
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MythicGold
 import com.example.ui.theme.NeonCyan
+import com.example.ui.viewmodel.CatalogLoadingState
 import com.example.ui.viewmodel.RecommendedGenreRow
 import com.example.ui.viewmodel.UiState
 
@@ -114,7 +125,8 @@ fun HomeScreen(
     onRetryCatalog: () -> Unit,
     onQuickGenreClick: (Int) -> Unit,
     onBrowseAllClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    catalogLoadingState: CatalogLoadingState = CatalogLoadingState()
 ) {
     val context = LocalContext.current
     fun openUrl(url: String) {
@@ -129,9 +141,9 @@ fun HomeScreen(
 
     val heroSlides = remember(topList, airingList, popularList) {
         val candidates = buildList {
-            topList.take(3).forEach { add(HeroSlideItem(it, "⭐ Top rated")) }
-            airingList.take(3).forEach { add(HeroSlideItem(it, "📡 Airing now")) }
+            topList.take(3).forEach { add(HeroSlideItem(it, "⭐ Best Anime")) }
             popularList.take(3).forEach { add(HeroSlideItem(it, "🔥 Popular")) }
+            airingList.take(3).forEach { add(HeroSlideItem(it, "📡 Airing Now")) }
         }
         val seen = HashSet<Int>()
         candidates.filter { seen.add(it.media.id) }.take(6)
@@ -142,17 +154,34 @@ fun HomeScreen(
         .orEmpty()
 
     val catalogRows = listOf(
+        "Best Anime" to topRatedState,
+        "Popular" to popularState,
         "Airing Now" to airingState,
-        "Most Popular" to popularState,
-        "Top Rated" to topRatedState,
         "Coming Soon" to upcomingState
     )
     val allRowsError = catalogRows.all { it.second is UiState.Error }
     val allRowsLoading = catalogRows.all { it.second is UiState.Loading }
     val quickGenres = remember { JikanGenres.ALL.drop(1) }
 
+    if (allRowsLoading && heroSlides.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(CosmicBg, CosmicSurface))),
+            contentAlignment = Alignment.Center
+        ) {
+            CatalogLoadingView(
+                progress = catalogLoadingState.progress,
+                statusText = catalogLoadingState.statusText
+            )
+        }
+        return
+    }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(CosmicBg, CosmicSurface, CosmicBg))),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -411,7 +440,7 @@ fun HomeScreen(
                                     onClick = onRetryCatalog,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = AccentViolet,
-                                        contentColor = Color(0xFF0E091E)
+                                        contentColor = Color.White
                                     ),
                                     modifier = Modifier
                                         .height(48.dp)
@@ -434,6 +463,7 @@ fun HomeScreen(
                                 state = rowState,
                                 statusByAnimeId = statusByAnimeId,
                                 onAnimeClick = onAnimeClick,
+                                onSeeAllClick = onBrowseAllClick,
                                 onRetry = onRetryCatalog
                             )
                         }
@@ -542,7 +572,8 @@ private fun ContinueWatchingCard(
     val waitingNext = !done && AnimeEpisodeUtils.isUnairedBlocked(
         targetEpisode = nextEp,
         airedEpisodes = aired,
-        status = status
+        status = status,
+        nextEpisodeNumber = liveMedia?.nextEpisodeNumber
     )
 
     val rawPct = if (total > 0) {
@@ -588,7 +619,7 @@ private fun ContinueWatchingCard(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Ep $watched / ${AnimeEpisodeUtils.formatEpisodeLabel(total.takeIf { it > 0 }, aired)}",
+                        text = "Ep ${AnimeEpisodeUtils.formatWatchProgressLabel(watched, total.takeIf { it > 0 }, aired)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = AccentViolet,
                         fontWeight = FontWeight.SemiBold
@@ -645,14 +676,41 @@ private fun AnimeHorizontalSection(
     state: UiState<List<AniListMedia>>,
     statusByAnimeId: Map<String, String>,
     onAnimeClick: (AniListMedia) -> Unit,
+    onSeeAllClick: () -> Unit,
     onRetry: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            TextButton(
+                onClick = onSeeAllClick,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("see_all_${title.lowercase().replace(' ', '_')}")
+            ) {
+                Text(
+                    text = "See all",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ElectricBlueSoft,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = "See all $title",
+                    tint = ElectricBlueSoft,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
         when (state) {
             UiState.Loading -> {
                 ShimmerPosterRow(count = 5)
@@ -676,7 +734,10 @@ private fun AnimeHorizontalSection(
                         )
                         Button(
                             onClick = onRetry,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentViolet)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AccentViolet,
+                                contentColor = Color.White
+                            )
                         ) {
                             Text("Retry")
                         }
@@ -704,8 +765,13 @@ fun AnimePosterTile(
     media: AniListMedia,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    watchStatus: WatchStatus? = null
+    watchStatus: WatchStatus? = null,
+    onMarkCompleted: (() -> Unit)? = null
 ) {
+    val isCompleted = watchStatus == WatchStatus.COMPLETED
+    val isUnaired = media.status == "NOT_YET_RELEASED" ||
+        (media.status == "RELEASING" && media.nextEpisodeNumber == 1 && media.airedEpisodes <= 0)
+
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
@@ -715,81 +781,136 @@ fun AnimePosterTile(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.70f)
-        ) {
-            AsyncImage(
-                model = media.coverImage?.extraLarge ?: media.coverImage?.large,
-                contentDescription = media.displayTitle,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, CosmicBg.copy(alpha = 0.92f))
-                        )
-                    )
-            )
-            if (watchStatus != null) {
-                StatusBadgePill(
-                    status = watchStatus,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(7.dp)
+                    .fillMaxWidth()
+                    .aspectRatio(0.70f)
+            ) {
+                AsyncImage(
+                    model = media.coverImage?.extraLarge ?: media.coverImage?.large,
+                    contentDescription = media.displayTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
-            }
-            media.averageScore?.let { scorePct ->
-                Surface(
-                    color = CosmicBg.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(8.dp),
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(7.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, CosmicBg.copy(alpha = 0.92f))
+                            )
+                        )
+                )
+                if (watchStatus != null) {
+                    StatusBadgePill(
+                        status = watchStatus,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(7.dp)
+                    )
+                }
+                media.averageScore?.let { scorePct ->
+                    Surface(
+                        color = CosmicBg.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(7.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            tint = MythicGold,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = String.format("%.1f", scorePct / 10.0),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = MythicGold,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = String.format("%.1f", scorePct / 10.0),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = media.displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    val epText = AnimeEpisodeUtils.formatEpisodeLabel(
+                        episodes = media.episodes,
+                        airedEpisodes = media.airedEpisodes,
+                        nextEpisodeNumber = media.nextEpisodeNumber
+                    )
+                    val prefix = media.seasonYear?.toString() ?: (media.format ?: "TV")
+                    Text(
+                        text = "$prefix • $epText ep",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricBlueSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(10.dp)
-            ) {
-                Text(
-                    text = media.displayTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                val epText = AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, media.airedEpisodes)
-                Text(
-                    text = "${media.format ?: "TV"} • $epText ep",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AccentViolet
-                )
+
+            if (onMarkCompleted != null) {
+                FilledTonalButton(
+                    onClick = onMarkCompleted,
+                    enabled = !isCompleted && !isUnaired,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = AccentViolet.copy(alpha = 0.18f),
+                        contentColor = AccentViolet,
+                        disabledContainerColor = if (isCompleted) {
+                            EmeraldSuccess.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        },
+                        disabledContentColor = if (isCompleted) {
+                            EmeraldSuccess
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("mark_completed_${media.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.Done,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = when {
+                            isCompleted -> "Completed"
+                            isUnaired -> "Not Aired Yet"
+                            else -> "Mark as Completed"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

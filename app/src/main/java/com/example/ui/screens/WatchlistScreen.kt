@@ -261,7 +261,8 @@ private fun WatchlistCard(
     val waitingNext = !done && AnimeEpisodeUtils.isUnairedBlocked(
         targetEpisode = watched + 1,
         airedEpisodes = aired,
-        status = liveMedia?.status
+        status = liveMedia?.status,
+        nextEpisodeNumber = liveMedia?.nextEpisodeNumber
     )
     val progress = if (total > 0) {
         (watched.toFloat() / total.toFloat()).coerceIn(0f, 1f)
@@ -342,7 +343,7 @@ private fun WatchlistCard(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "$watched / ${AnimeEpisodeUtils.formatEpisodeLabel(total.takeIf { it > 0 }, aired)} episodes",
+                    text = "${AnimeEpisodeUtils.formatWatchProgressLabel(watched, total.takeIf { it > 0 }, aired)} episodes",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -678,9 +678,9 @@ private fun LoginBrandAndCta(
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.Transparent,
-                contentColor = Color(0xFF0E091E),
+                contentColor = Color.White,
                 disabledContainerColor = AccentViolet.copy(alpha = 0.45f),
-                disabledContentColor = Color(0xFF0E091E)
+                disabledContentColor = Color.White
             ),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
             modifier = Modifier
@@ -729,7 +729,7 @@ private fun LoginBrandAndCta(
                 if (isLoading || isAttemptingAuto) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
-                        color = Color(0xFF0E091E),
+                        color = Color.White,
                         strokeWidth = 2.4.dp
                     )
                     Spacer(Modifier.width(10.dp))

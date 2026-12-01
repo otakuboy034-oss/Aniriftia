@@ -217,7 +217,7 @@ fun PublicProfileDialog(
                                         onClick = onToggleFollow,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = AccentViolet,
-                                            contentColor = Color(0xFF0E091E)
+                                            contentColor = Color.White
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {

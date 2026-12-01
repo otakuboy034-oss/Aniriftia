@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,8 +61,10 @@ fun BrowseScreen(
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onGenreSelected: (Int) -> Unit,
+    onRefreshCatalog: () -> Unit,
     onLoadMore: () -> Unit,
     onAnimeClick: (AniListMedia) -> Unit,
+    onMarkCompleted: (AniListMedia) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -96,6 +99,42 @@ fun BrowseScreen(
                                 color = AccentViolet,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshCatalog,
+                        enabled = !browseUiState.isInitialLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("browse_refresh_button")
+                    ) {
+                        if (browseUiState.isInitialLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = AccentViolet
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Loading...",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh anime catalog",
+                                tint = AccentViolet,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Refresh",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentViolet
                             )
                         }
                     }
@@ -241,6 +280,7 @@ fun BrowseScreen(
                             media = media,
                             watchStatus = WatchStatus.fromCode(statusByAnimeId[media.id.toString()]),
                             onClick = { onAnimeClick(media) },
+                            onMarkCompleted = { onMarkCompleted(media) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

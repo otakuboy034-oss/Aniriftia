@@ -2,22 +2,24 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// AniTrack Deep Cosmic Violet & Rose Palette (aligned with HTML spec)
-val CosmicBg = Color(0xFF07070C)
-val CosmicSurface = Color(0xFF101018)
-val CosmicSurface2 = Color(0xFF171722)
-val CosmicSurface3 = Color(0xFF1F1F2C)
-val CosmicOutline = Color(0xFF2D2C3E)
+// Aniriftia Navy-Black (#060B17 -> #0D1526) & Electric Blue (#1677FF) Palette
+val CosmicBg = Color(0xFF060B17)
+val CosmicSurface = Color(0xFF0D1526)
+val CosmicSurface2 = Color(0xFF121D33)
+val CosmicSurface3 = Color(0xFF192744)
+val CosmicOutline = Color(0xFF223357)
 
-val AccentViolet = Color(0xFFA78BFA)
+val ElectricBlue = Color(0xFF1677FF)
+val ElectricBlueSoft = Color(0xFF60A5FA)
+val AccentViolet = ElectricBlue
 val AccentPink = Color(0xFFF472B6)
 val MythicGold = Color(0xFFFBBF24)
-val EmeraldSuccess = Color(0xFF6EE7B7)
+val EmeraldSuccess = Color(0xFF34D399)
 val CrimsonDanger = Color(0xFFFF8095)
 val NeonCyan = Color(0xFF22D3EE)
 
-val TextPrimary = Color(0xFFECEBF5)
-val TextSecondary = Color(0xFF8B88A3)
+val TextPrimary = Color(0xFFF1F5FF)
+val TextSecondary = Color(0xFF8B99B8)
 
 // Light fallback palette
 val LightBg = Color(0xFFF8F7FC)

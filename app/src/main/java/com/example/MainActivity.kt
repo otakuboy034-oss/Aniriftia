@@ -5,17 +5,20 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,24 +29,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
@@ -53,8 +64,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,13 +81,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -112,12 +129,20 @@ import com.example.ui.screens.WatchlistScreen
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.AniTrackTheme
+import com.example.ui.theme.CosmicBg
+import com.example.ui.theme.CosmicOutline
+import com.example.ui.theme.CosmicSurface
+import com.example.ui.theme.CosmicSurface2
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.AniTrackViewModel
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
 const val ROUTE_BROWSE = "browse"
@@ -201,6 +226,7 @@ private fun AniTrackMainShell(currentUserId: String) {
     val upcomingState by viewModel.upcomingState.collectAsStateWithLifecycle()
     val catalogMetadataById by viewModel.catalogMetadataById.collectAsStateWithLifecycle()
     val recommendedGenreState by viewModel.recommendedGenreState.collectAsStateWithLifecycle()
+    val catalogLoadingState by viewModel.catalogLoadingState.collectAsStateWithLifecycle()
     val browseUiState by viewModel.browseUiState.collectAsStateWithLifecycle()
 
     val selectedMedia by viewModel.selectedMedia.collectAsStateWithLifecycle()
@@ -230,6 +256,8 @@ private fun AniTrackMainShell(currentUserId: String) {
 
     var headerSearchOpen by rememberSaveable { mutableStateOf(false) }
     var headerQuery by rememberSaveable { mutableStateOf("") }
+    var notificationsOpen by rememberSaveable { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
@@ -251,8 +279,8 @@ private fun AniTrackMainShell(currentUserId: String) {
     val tabs = remember(viewModel.isAdmin) {
         buildList {
             add(NavTab(ROUTE_HOME, "Home", Icons.Rounded.Home, Icons.Outlined.Home))
-            add(NavTab(ROUTE_BROWSE, "Browse", Icons.Rounded.Explore, Icons.Outlined.Explore))
-            add(NavTab(ROUTE_WATCHLIST, "List", Icons.Rounded.Bookmarks, Icons.Outlined.Bookmarks))
+            add(NavTab(ROUTE_BROWSE, "Search", Icons.Rounded.Search, Icons.Outlined.Search))
+            add(NavTab(ROUTE_WATCHLIST, "Saved", Icons.Rounded.Bookmarks, Icons.Outlined.Bookmarks))
             add(NavTab(ROUTE_COMMUNITY, "Social", Icons.Rounded.Forum, Icons.Outlined.Forum))
             add(NavTab(ROUTE_PROFILE, "Profile", Icons.Rounded.Person, Icons.Outlined.Person))
             if (viewModel.isAdmin) {
@@ -277,140 +305,256 @@ private fun AniTrackMainShell(currentUserId: String) {
         photoUrl = Firebase.auth.currentUser?.photoUrl?.toString()
     )
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
+    val noticesList = (noticesState as? UiState.Success)?.data.orEmpty()
+    val hasNotifications = noticesList.isNotEmpty() || (appConfig != null && appConfig!!.latestVersion.isNotBlank())
 
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            if (headerSearchOpen) {
-                                OutlinedTextField(
-                                    value = headerQuery,
-                                    onValueChange = { headerQuery = it },
-                                    placeholder = { Text("Search anime...", maxLines = 1) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = { submitHeaderSearch() }),
-                                    trailingIcon = {
-                                        IconButton(onClick = {
-                                            if (headerQuery.isNotEmpty()) {
-                                                headerQuery = ""
-                                            } else {
-                                                headerSearchOpen = false
-                                            }
-                                        }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Close search")
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AccentViolet,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .testTag("header_search_input")
-                                )
-                            } else {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = stringResource(R.string.app_name),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    if (viewModel.isAdmin) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Surface(
-                                            color = AccentPink.copy(alpha = 0.2f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "ADMIN",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = AccentPink,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        actions = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(end = 10.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        if (headerSearchOpen) {
-                                            submitHeaderSearch()
-                                        } else {
-                                            headerQuery = browseUiState.query
-                                            headerSearchOpen = true
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("header_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = "Search anime",
-                                        tint = AccentViolet
-                                    )
-                                }
-                                if (!headerSearchOpen) {
-                                    RankBadge(level = activeLevel, prestige = activePrestige, compact = true)
-                                    AvatarImage(
-                                        photoUrl = activeProfile?.photoUrl ?: fallbackProfile.photoUrl,
-                                        displayName = fallbackProfile.displayName,
-                                        contentDescription = "Your profile avatar",
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .border(1.5.dp, AccentViolet, CircleShape)
-                                    )
-                                }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
-                        )
-                    )
-                },
-                bottomBar = {
-                    if (!useRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            windowInsets = WindowInsets.navigationBars
+    Box(modifier = Modifier.fillMaxSize()) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                ModalDrawerSheet(
+                    drawerContainerColor = CosmicSurface,
+                    drawerContentColor = Color.White
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            tabs.forEach { tab ->
-                                val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    },
-                                    label = { Text(tab.label, maxLines = 1) },
-                                    modifier = Modifier.testTag("nav_${tab.route}")
+                            AvatarImage(
+                                photoUrl = activeProfile?.photoUrl ?: fallbackProfile.photoUrl,
+                                displayName = fallbackProfile.displayName,
+                                contentDescription = "Your profile avatar",
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, ElectricBlue, CircleShape)
+                            )
+                            Column {
+                                Text(
+                                    text = fallbackProfile.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
                                 )
+                                RankBadge(level = activeLevel, prestige = activePrestige, compact = true)
                             }
                         }
                     }
+                    HorizontalDivider(color = CosmicOutline)
+                    Spacer(Modifier.height(8.dp))
+                    tabs.forEach { tab ->
+                        val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                        NavigationDrawerItem(
+                            label = { Text(tab.label, fontWeight = FontWeight.SemiBold) },
+                            selected = selected,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                navigateToTab(tab.route)
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label
+                                )
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = ElectricBlue.copy(alpha = 0.2f),
+                                selectedIconColor = ElectricBlueSoft,
+                                selectedTextColor = Color.White,
+                                unselectedIconColor = TextSecondary,
+                                unselectedTextColor = TextSecondary
+                            ),
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = CosmicOutline)
+                    Spacer(Modifier.height(8.dp))
+                    NavigationDrawerItem(
+                        label = { Text("Refresh Catalog", fontWeight = FontWeight.SemiBold) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            viewModel.refreshBrowseCatalog()
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh catalog"
+                            )
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = ElectricBlueSoft,
+                            unselectedTextColor = Color.White
+                        ),
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                 }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
+            }
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useRail = maxWidth >= 600.dp
+
+                Scaffold(
+                    containerColor = CosmicBg,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    topBar = {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.testTag("header_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Menu,
+                                        contentDescription = "Open navigation menu",
+                                        tint = Color.White
+                                    )
+                                }
+                            },
+                            title = {
+                                if (headerSearchOpen) {
+                                    OutlinedTextField(
+                                        value = headerQuery,
+                                        onValueChange = { headerQuery = it },
+                                        placeholder = { Text("Search anime...", maxLines = 1) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { submitHeaderSearch() }),
+                                        trailingIcon = {
+                                            IconButton(onClick = {
+                                                if (headerQuery.isNotEmpty()) {
+                                                    headerQuery = ""
+                                                } else {
+                                                    headerSearchOpen = false
+                                                }
+                                            }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = ElectricBlue,
+                                            unfocusedBorderColor = CosmicOutline
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("header_search_input")
+                                    )
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = stringResource(R.string.app_name),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
+                                        )
+                                        if (viewModel.isAdmin) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Surface(
+                                                color = AccentPink.copy(alpha = 0.2f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "ADMIN",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = AccentPink,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            actions = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(end = 10.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            if (headerSearchOpen) {
+                                                submitHeaderSearch()
+                                            } else {
+                                                headerQuery = browseUiState.query
+                                                headerSearchOpen = true
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("header_search_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "Search anime",
+                                            tint = ElectricBlueSoft
+                                        )
+                                    }
+                                    if (!headerSearchOpen) {
+                                        IconButton(
+                                            onClick = { notificationsOpen = true },
+                                            modifier = Modifier.testTag("header_notifications_button")
+                                        ) {
+                                            Box {
+                                                Icon(
+                                                    imageVector = if (hasNotifications) {
+                                                        Icons.Rounded.Notifications
+                                                    } else {
+                                                        Icons.Outlined.Notifications
+                                                    },
+                                                    contentDescription = "Notifications",
+                                                    tint = Color.White
+                                                )
+                                                if (hasNotifications) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(ElectricBlue)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        AvatarImage(
+                                            photoUrl = activeProfile?.photoUrl ?: fallbackProfile.photoUrl,
+                                            displayName = fallbackProfile.displayName,
+                                            contentDescription = "Your profile avatar",
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .border(1.5.dp, ElectricBlue, CircleShape)
+                                                .clickable { navigateToTab(ROUTE_PROFILE) }
+                                        )
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = CosmicBg
+                            )
+                        )
+                    },
+                    bottomBar = {
+                        if (!useRail) {
+                            FloatingBottomNavBar(
+                                tabs = tabs,
+                                currentDestination = currentDestination,
+                                onSelectTab = ::navigateToTab
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
                     if (useRail) {
                         NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                             tabs.forEach { tab ->
@@ -457,7 +601,8 @@ private fun AniTrackMainShell(currentUserId: String) {
                                         viewModel.selectGenre(genreId)
                                         navigateToTab(ROUTE_BROWSE)
                                     },
-                                    onBrowseAllClick = { navigateToTab(ROUTE_BROWSE) }
+                                    onBrowseAllClick = { navigateToTab(ROUTE_BROWSE) },
+                                    catalogLoadingState = catalogLoadingState
                                 )
                             }
                             composable(ROUTE_BROWSE) {
@@ -467,8 +612,10 @@ private fun AniTrackMainShell(currentUserId: String) {
                                     onSearchQueryChange = viewModel::updateSearchQuery,
                                     onSearchSubmit = { viewModel.searchBrowse() },
                                     onGenreSelected = viewModel::selectGenre,
+                                    onRefreshCatalog = viewModel::refreshBrowseCatalog,
                                     onLoadMore = viewModel::loadMoreBrowse,
-                                    onAnimeClick = { viewModel.selectMedia(it) }
+                                    onAnimeClick = { viewModel.selectMedia(it) },
+                                    onMarkCompleted = viewModel::markAnimeAsCompleted
                                 )
                             }
                             composable(ROUTE_WATCHLIST) {
@@ -565,6 +712,84 @@ private fun AniTrackMainShell(currentUserId: String) {
                     }
                 }
             }
+        }
+    }
+
+        if (notificationsOpen) {
+            AlertDialog(
+                onDismissRequest = { notificationsOpen = false },
+                containerColor = CosmicSurface,
+                title = {
+                    Text(
+                        text = "Notifications",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val cfg = appConfig
+                        if (cfg != null && cfg.latestVersion.isNotBlank()) {
+                            Surface(
+                                color = CosmicSurface2,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.4f))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "Release v${cfg.latestVersion}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ElectricBlueSoft,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = cfg.notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                        if (noticesList.isNotEmpty()) {
+                            noticesList.take(5).forEach { notice ->
+                                Surface(
+                                    color = CosmicSurface2,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, CosmicOutline)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = notice.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = AccentPink,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = notice.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (noticesList.isEmpty() && (cfg == null || cfg.latestVersion.isBlank())) {
+                            Text(
+                                text = "You're all caught up! No new notifications.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { notificationsOpen = false }) {
+                        Text("Close", color = ElectricBlueSoft, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
 
         val publicUser = selectedPublicUser
@@ -680,6 +905,80 @@ private fun AniTrackMainShell(currentUserId: String) {
                 onSave = viewModel::submitClaimUsername,
                 onDismiss = viewModel::dismissUsernamePicker
             )
+        }
+    }
+}
+
+@Composable
+private fun FloatingBottomNavBar(
+    tabs: List<NavTab>,
+    currentDestination: androidx.navigation.NavDestination?,
+    onSelectTab: (String) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = CosmicSurface.copy(alpha = 0.96f),
+            tonalElevation = 10.dp,
+            shadowElevation = 18.dp,
+            border = BorderStroke(1.dp, CosmicOutline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("floating_bottom_nav")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { tab ->
+                    val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onSelectTab(tab.route) }
+                            .padding(vertical = 4.dp)
+                            .testTag("nav_${tab.route}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) ElectricBlue.copy(alpha = 0.22f) else Color.Transparent)
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = if (selected) ElectricBlueSoft else TextSecondary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

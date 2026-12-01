@@ -36,13 +36,38 @@ object AnimeEpisodeUtils {
         }
     }
 
-    fun formatEpisodeLabel(episodes: Int?, airedEpisodes: Int): String {
+    fun formatEpisodeLabel(
+        episodes: Int?,
+        airedEpisodes: Int,
+        nextEpisodeNumber: Int? = null
+    ): String {
         val total = episodes ?: 0
         val aired = airedEpisodes.coerceAtLeast(0)
         return when {
-            total > 0 -> if (aired in 1 until total) "$aired/$total" else total.toString()
+            total > 0 -> when {
+                aired in 1 until total -> "$aired/$total"
+                aired == 0 && nextEpisodeNumber == 1 -> "0/$total"
+                else -> total.toString()
+            }
             aired > 0 -> "${aired}+"
+            nextEpisodeNumber != null && nextEpisodeNumber > 1 -> "${nextEpisodeNumber - 1}+"
             else -> "?"
+        }
+    }
+
+    fun formatWatchProgressLabel(
+        watched: Int,
+        episodes: Int?,
+        airedEpisodes: Int
+    ): String {
+        val safeWatched = watched.coerceAtLeast(0)
+        val total = (episodes ?: 0).coerceAtLeast(0)
+        val aired = airedEpisodes.coerceAtLeast(0)
+        return when {
+            total > 0 && aired in 1 until total -> "$safeWatched / $total ($aired aired)"
+            total > 0 -> "$safeWatched / $total"
+            aired > 0 -> "$safeWatched / ${aired}+"
+            else -> "$safeWatched / ?"
         }
     }
 
@@ -55,19 +80,40 @@ object AnimeEpisodeUtils {
         return raw.coerceIn(1, 300)
     }
 
-    fun openEpisodeLimit(episodes: Int?, airedEpisodes: Int, status: String?): Int {
-        val total = episodeGridTotal(episodes, airedEpisodes)
+    fun openEpisodeLimit(
+        episodes: Int?,
+        airedEpisodes: Int,
+        status: String?,
+        nextEpisodeNumber: Int? = null
+    ): Int {
         return when {
             status == "NOT_YET_RELEASED" -> 0
-            airedEpisodes in 1 until total -> airedEpisodes
-            else -> total
+            status == "RELEASING" && nextEpisodeNumber == 1 && airedEpisodes <= 0 -> 0
+            airedEpisodes > 0 && (episodes == null || episodes <= 0 || airedEpisodes < episodes) -> airedEpisodes
+            episodes != null && episodes > 0 -> episodes
+            else -> 5000
         }
     }
 
-    fun isUnairedBlocked(targetEpisode: Int, airedEpisodes: Int, status: String?): Boolean {
+    fun isUnairedBlocked(
+        targetEpisode: Int,
+        airedEpisodes: Int,
+        status: String?,
+        nextEpisodeNumber: Int? = null
+    ): Boolean {
         if (targetEpisode <= 0) return false
         if (status == "NOT_YET_RELEASED") return true
+        if (status == "RELEASING" && nextEpisodeNumber == 1 && airedEpisodes <= 0) return true
         return airedEpisodes > 0 && targetEpisode > airedEpisodes
+    }
+
+    fun mapGenreForAniList(jikanGenreName: String?): String? {
+        val clean = jikanGenreName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (clean) {
+            "All" -> null
+            "Suspense" -> "Thriller"
+            else -> clean
+        }
     }
 
     fun formatRelationType(rawType: String?): String {

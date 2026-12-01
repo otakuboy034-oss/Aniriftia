@@ -242,8 +242,15 @@ interface JikanApi {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
             val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val req = chain.request().newBuilder()
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "Aniriftia-Android/1.0")
+                        .build()
+                    chain.proceed(req)
+                }
                 .addInterceptor(logging)
                 .build()
             val moshi = Moshi.Builder()

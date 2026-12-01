@@ -198,7 +198,7 @@ private fun FeedTab(
                             postText = ""
                         },
                         enabled = activeProfile != null && postText.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color(0xFF0E091E)),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color.White),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)

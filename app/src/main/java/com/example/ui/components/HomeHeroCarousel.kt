@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,9 +60,11 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.network.AniListMedia
 import com.example.domain.AnimeEpisodeUtils
-import com.example.ui.theme.AccentPink
-import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.CosmicBg
+import com.example.ui.theme.CosmicOutline
+import com.example.ui.theme.CosmicSurface
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.MythicGold
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -84,14 +88,14 @@ fun HomeHeroCarousel(
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .height(236.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .height(228.dp)
+                .clip(RoundedCornerShape(24.dp))
                 .border(
                     1.dp,
                     Brush.horizontalGradient(
-                        listOf(AccentViolet.copy(alpha = 0.55f), AccentPink.copy(alpha = 0.55f))
+                        listOf(ElectricBlue.copy(alpha = 0.55f), CosmicOutline)
                     ),
-                    RoundedCornerShape(22.dp)
+                    RoundedCornerShape(24.dp)
                 )
                 .testTag("home_hero_card")
         ) {
@@ -105,43 +109,48 @@ fun HomeHeroCarousel(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.18f), CosmicBg.copy(alpha = 0.95f))
+                        Brush.horizontalGradient(
+                            listOf(CosmicBg.copy(alpha = 0.96f), CosmicSurface.copy(alpha = 0.72f))
                         )
                     )
             )
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(16.dp)
+                    .padding(18.dp)
             ) {
                 Surface(
-                    color = AccentViolet.copy(alpha = 0.22f),
+                    color = ElectricBlue.copy(alpha = 0.22f),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "ANIRIFTIA SOCIAL",
+                        text = "ANIRIFTIA",
                         style = MaterialTheme.typography.labelMedium,
-                        color = AccentViolet,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        color = ElectricBlueSoft,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Track Anime, Climb Ranks & Connect",
+                    text = "Track Anime, Climb Ranks & Discover",
                     style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
+                Spacer(Modifier.height(12.dp))
+                Button(
                     onClick = onBrowseAllClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricBlue,
+                        contentColor = Color.White
+                    ),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.heightIn(min = 40.dp)
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
-                    Text("Browse All", color = Color.White)
+                    Text("Explore Anime", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -163,188 +172,239 @@ fun HomeHeroCarousel(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(248.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .border(
-                1.dp,
-                Brush.horizontalGradient(
-                    listOf(AccentViolet.copy(alpha = 0.55f), AccentPink.copy(alpha = 0.55f))
-                ),
-                RoundedCornerShape(22.dp)
-            )
-            .testTag("home_hero_card")
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            val slide = slides[page]
-            val media = slide.media
-            val isCurrent = pagerState.currentPage == page
-            val kenBurns = remember(media.id) { Animatable(if (reducedMotion) 1f else 1.08f) }
-
-            LaunchedEffect(isCurrent, reducedMotion) {
-                if (reducedMotion) {
-                    kenBurns.snapTo(1f)
-                } else if (isCurrent) {
-                    kenBurns.snapTo(1.08f)
-                    kenBurns.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 9000, easing = FastOutSlowInEasing)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(232.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(CosmicSurface, CosmicBg)
                     )
-                } else {
-                    kenBurns.snapTo(1.04f)
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable { onAnimeClick(media) }
-            ) {
-                AsyncImage(
-                    model = media.bannerImage ?: media.coverImage?.extraLarge ?: media.coverImage?.large,
-                    contentDescription = media.displayTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val s = kenBurns.value
-                            scaleX = s
-                            scaleY = s
-                        }
                 )
+                .border(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(ElectricBlue.copy(alpha = 0.50f), CosmicOutline)
+                    ),
+                    RoundedCornerShape(24.dp)
+                )
+                .testTag("home_hero_card")
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val slide = slides[page]
+                val media = slide.media
+                val isCurrent = pagerState.currentPage == page
+                val kenBurns = remember(media.id) { Animatable(if (reducedMotion) 1f else 1.06f) }
+
+                LaunchedEffect(isCurrent, reducedMotion) {
+                    if (reducedMotion) {
+                        kenBurns.snapTo(1f)
+                    } else if (isCurrent) {
+                        kenBurns.snapTo(1.06f)
+                        kenBurns.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 9000, easing = FastOutSlowInEasing)
+                        )
+                    } else {
+                        kenBurns.snapTo(1.03f)
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.16f),
-                                0.42f to CosmicBg.copy(alpha = 0.52f),
-                                1f to CosmicBg.copy(alpha = 0.96f)
-                            )
-                        )
-                )
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 14.dp)
+                        .clickable { onAnimeClick(media) }
                 ) {
-                    Surface(
-                        color = AccentViolet.copy(alpha = 0.24f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = slide.tag,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AccentViolet,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = media.displayTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    AsyncImage(
+                        model = media.bannerImage ?: media.coverImage?.extraLarge ?: media.coverImage?.large,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val s = kenBurns.value
+                                scaleX = s
+                                scaleY = s
+                                alpha = 0.34f
+                            }
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0f to CosmicBg.copy(alpha = 0.96f),
+                                    0.55f to CosmicSurface.copy(alpha = 0.86f),
+                                    1f to CosmicBg.copy(alpha = 0.72f)
+                                )
+                            )
+                    )
+
                     Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        media.averageScore?.let { sc ->
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Surface(
+                                color = ElectricBlue.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = slide.tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ElectricBlueSoft,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            Spacer(Modifier.height(6.dp))
+
                             Text(
-                                text = "★ ${String.format("%.1f", sc / 10.0)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MythicGold,
-                                fontWeight = FontWeight.Bold
+                                text = media.displayTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Text("•", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall)
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                media.averageScore?.let { sc ->
+                                    Text(
+                                        text = "★ ${String.format("%.1f", sc / 10.0)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MythicGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text("•", color = Color.White.copy(alpha = 0.45f), style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text(
+                                    text = media.seasonYear?.toString() ?: "—",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                                Text("•", color = Color.White.copy(alpha = 0.45f), style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = "${AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, media.airedEpisodes, media.nextEpisodeNumber)} ep",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ElectricBlueSoft,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            if (!media.description.isNullOrBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = media.cleanDescription,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.74f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onAnimeClick(media) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ElectricBlue,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("hero_view_details_${media.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "View Anime",
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onBrowseAllClick,
+                                    border = BorderStroke(1.dp, CosmicOutline),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("hero_browse_all")
+                                ) {
+                                    Text(
+                                        text = "Browse",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = media.seasonYear?.toString() ?: "—",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                        Text("•", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            text = "${AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, media.airedEpisodes)} episodes",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                    if (!media.description.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = media.cleanDescription,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { onAnimeClick(media) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentViolet,
-                                contentColor = Color(0xFF0E091E)
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+
+                        // Right-hand spotlight character/poster artwork card
+                        AsyncImage(
+                            model = media.coverImage?.extraLarge ?: media.coverImage?.large,
+                            contentDescription = media.displayTitle,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .height(40.dp)
-                                .testTag("hero_view_details_${media.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("View Details", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                        }
-                        OutlinedButton(
-                            onClick = onBrowseAllClick,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(40.dp)
-                                .testTag("hero_browse_all")
-                        ) {
-                            Text("Browse All", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        }
+                                .width(106.dp)
+                                .height(162.dp)
+                                .shadow(14.dp, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.5.dp, ElectricBlue.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        )
                     }
                 }
             }
         }
 
+        // Slider dots underneath hero card
         if (slides.size > 1) {
+            Spacer(Modifier.height(10.dp))
             Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 12.dp, end = 12.dp)
-                    .background(CosmicBg.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("hero_pagination_dots")
             ) {
                 slides.forEachIndexed { idx, _ ->
                     val active = pagerState.currentPage == idx
                     val dotWidth by animateDpAsState(
-                        targetValue = if (active) 22.dp else 7.dp,
+                        targetValue = if (active) 24.dp else 7.dp,
                         animationSpec = tween(durationMillis = 250),
                         label = "heroDotWidth"
                     )
@@ -353,7 +413,7 @@ fun HomeHeroCarousel(
                             .height(7.dp)
                             .width(dotWidth)
                             .clip(CircleShape)
-                            .background(if (active) AccentViolet else Color.White.copy(alpha = 0.38f))
+                            .background(if (active) ElectricBlue else Color.White.copy(alpha = 0.28f))
                             .clickable {
                                 scope.launch { pagerState.animateScrollToPage(idx) }
                             }

@@ -184,10 +184,12 @@ fun AnimeDetailDialog(
 
     val totalEps = media.episodes ?: 0
     val airedEps = media.airedEpisodes
-    val epLabel = AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, airedEps)
-    val openEpisodeLimit = AnimeEpisodeUtils.openEpisodeLimit(media.episodes, airedEps, media.status)
+    val nextEpNum = media.nextEpisodeNumber
+    val epLabel = AnimeEpisodeUtils.formatEpisodeLabel(media.episodes, airedEps, nextEpNum)
+    val openEpisodeLimit = AnimeEpisodeUtils.openEpisodeLimit(media.episodes, airedEps, media.status, nextEpNum)
     val episodeGridCount = AnimeEpisodeUtils.episodeGridTotal(media.episodes, airedEps)
-    val isNotAiredYet = media.status == "NOT_YET_RELEASED" && totalEps <= 0
+    val isNotAiredYet = (media.status == "NOT_YET_RELEASED" ||
+        (media.status == "RELEASING" && nextEpNum == 1 && airedEps <= 0)) && totalEps <= 0
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -597,7 +599,7 @@ fun AnimeDetailDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Episodes: $episodesWatched / $epLabel",
+                                    text = "Episodes: ${AnimeEpisodeUtils.formatWatchProgressLabel(episodesWatched, media.episodes, airedEps)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.testTag("detail_ep_count")
@@ -621,7 +623,7 @@ fun AnimeDetailDialog(
                                     IconButton(
                                         onClick = {
                                             val nextEp = episodesWatched + 1
-                                            if (AnimeEpisodeUtils.isUnairedBlocked(nextEp, airedEps, media.status) || nextEp > openEpisodeLimit) {
+                                            if (AnimeEpisodeUtils.isUnairedBlocked(nextEp, airedEps, media.status, nextEpNum) || nextEp > openEpisodeLimit) {
                                                 onBlockedEpisodeTap()
                                             } else {
                                                 dirtyProgress = true
@@ -656,7 +658,7 @@ fun AnimeDetailDialog(
                                     (1..episodeGridCount).forEach { epNum ->
                                         val watched = epNum <= episodesWatched
                                         val locked = epNum > openEpisodeLimit ||
-                                            AnimeEpisodeUtils.isUnairedBlocked(epNum, airedEps, media.status)
+                                            AnimeEpisodeUtils.isUnairedBlocked(epNum, airedEps, media.status, nextEpNum)
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
@@ -706,6 +708,13 @@ fun AnimeDetailDialog(
                                             )
                                         }
                                     }
+                                }
+                                if ((media.episodes ?: airedEps) > 300) {
+                                    Text(
+                                        text = "Showing episodes 1–300 • Use + / − above for Ep 301+",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
 
@@ -765,7 +774,7 @@ fun AnimeDetailDialog(
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = AccentViolet,
-                                    contentColor = Color(0xFF0E091E)
+                                    contentColor = Color.White
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1057,7 +1066,7 @@ fun AnimeDetailDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = AccentViolet,
-                                        contentColor = Color(0xFF0E091E)
+                                        contentColor = Color.White
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()

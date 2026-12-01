@@ -40,7 +40,13 @@ data class AniListData(
 )
 
 @JsonClass(generateAdapter = true)
+data class AniListPageInfo(
+    val hasNextPage: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
 data class AniListPage(
+    val pageInfo: AniListPageInfo? = null,
     val media: List<AniListMediaDto> = emptyList()
 )
 
@@ -84,6 +90,36 @@ data class AniListRelationsConnection(
 )
 
 @JsonClass(generateAdapter = true)
+data class AniListCharacterName(
+    val full: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListCharacterImage(
+    val large: String? = null,
+    val medium: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListCharacterNode(
+    val id: Int = 0,
+    val name: AniListCharacterName? = null,
+    val image: AniListCharacterImage? = null,
+    val favourites: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListCharacterEdge(
+    val role: String? = null,
+    val node: AniListCharacterNode? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AniListCharactersConnection(
+    val edges: List<AniListCharacterEdge> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class RelatedAnimeItem(
     val malId: Int,
     val relationType: String,
@@ -115,7 +151,8 @@ data class AniListMediaDto(
     val trailer: AniListTrailer? = null,
     val studios: AniListStudiosConnection? = null,
     val nextAiringEpisode: AniListNextAiringEpisode? = null,
-    val relations: AniListRelationsConnection? = null
+    val relations: AniListRelationsConnection? = null,
+    val characters: AniListCharactersConnection? = null
 ) {
     fun toAniListMediaOrNull(): AniListMedia? {
         val malId = idMal ?: return null
@@ -166,6 +203,7 @@ data class AniListMediaDto(
             bannerImage = bannerImage,
             episodes = episodes?.takeIf { it > 0 },
             airedEpisodes = computedAired,
+            nextEpisodeNumber = nextEp?.takeIf { it > 0 },
             averageScore = averageScore,
             popularity = popularity,
             status = status,
@@ -180,6 +218,24 @@ data class AniListMediaDto(
             relations = relatedItems
         )
     }
+
+    fun toCharacterItems(): List<AnimeCharacterItem> {
+        return characters?.edges.orEmpty()
+            .mapNotNull { edge ->
+                val node = edge.node ?: return@mapNotNull null
+                val name = node.name?.full?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val img = node.image?.large ?: node.image?.medium
+                if (img.isNullOrBlank() || node.id <= 0) return@mapNotNull null
+                AnimeCharacterItem(
+                    charId = node.id,
+                    name = name,
+                    role = AnimeEpisodeUtils.formatRelationType(edge.role ?: "SUPPORTING"),
+                    imageUrl = img,
+                    favorites = node.favourites ?: 0
+                )
+            }
+            .take(24)
+    }
 }
 
 @JsonClass(generateAdapter = true)
@@ -191,6 +247,7 @@ data class AniListMedia(
     val bannerImage: String? = null,
     val episodes: Int? = null,
     val airedEpisodes: Int = 0,
+    val nextEpisodeNumber: Int? = null,
     val averageScore: Int? = null,
     val popularity: Int? = null,
     val status: String? = null,
@@ -257,8 +314,15 @@ interface AniListApi {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
             val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val req = chain.request().newBuilder()
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "Aniriftia-Android/1.0")
+                        .build()
+                    chain.proceed(req)
+                }
                 .addInterceptor(logging)
                 .build()
             val moshi = Moshi.Builder()
@@ -334,6 +398,17 @@ interface AniListApi {
                     }
                   }
                 }
+                characters(sort: [ROLE, FAVOURITES_DESC], perPage: 24) {
+                  edges {
+                    role
+                    node {
+                      id
+                      name { full }
+                      image { large medium }
+                      favourites
+                    }
+                  }
+                }
               }
             }
         """
@@ -358,9 +433,12 @@ interface AniListApi {
 
         const val DISCOVER_QUERY = """
             $MEDIA_FRAGMENT
-            query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}sort: [MediaSort], ${'$'}search: String) {
+            query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}sort: [MediaSort], ${'$'}search: String, ${'$'}genre: String) {
               Page(page: ${'$'}page, perPage: ${'$'}perPage) {
-                media(type: ANIME, sort: ${'$'}sort, search: ${'$'}search, isAdult: false) {
+                pageInfo {
+                  hasNextPage
+                }
+                media(type: ANIME, sort: ${'$'}sort, search: ${'$'}search, genre: ${'$'}genre, isAdult: false) {
                   ...F
                 }
               }

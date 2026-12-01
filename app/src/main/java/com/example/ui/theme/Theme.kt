@@ -11,9 +11,9 @@ import androidx.compose.ui.unit.dp
 
 private val AniTrackDarkColorScheme = darkColorScheme(
     primary = AccentViolet,
-    onPrimary = Color(0xFF0E091E),
-    primaryContainer = Color(0xFF281D4A),
-    onPrimaryContainer = Color(0xFFEDE9FE),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF0E2C5E),
+    onPrimaryContainer = Color(0xFFDCEBFF),
     secondary = AccentPink,
     onSecondary = Color(0xFF33061C),
     secondaryContainer = Color(0xFF4A1332),

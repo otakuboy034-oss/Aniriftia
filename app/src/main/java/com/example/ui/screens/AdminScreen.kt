@@ -162,7 +162,7 @@ fun AdminScreen(
                     Button(
                         onClick = { onPublishAppVersion(versionTag, versionNotes) },
                         enabled = versionTag.isNotBlank() && versionNotes.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color(0xFF0E091E)),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Text("Publish Version Banner", fontWeight = FontWeight.Bold)

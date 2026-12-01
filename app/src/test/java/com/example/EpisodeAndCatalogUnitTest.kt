@@ -184,4 +184,29 @@ class EpisodeAndCatalogUnitTest {
         assertTrue(failsafeFired)
         assertEquals(mostlyBlocked, failsafeResult)
     }
+
+    @Test
+    fun `openEpisodeLimit allows over 300 episodes while grid stays capped at 300 and blocks ep 1 before airing`() {
+        assertEquals(500, AnimeEpisodeUtils.openEpisodeLimit(episodes = 500, airedEpisodes = 500, status = "FINISHED"))
+        assertEquals(1120, AnimeEpisodeUtils.openEpisodeLimit(episodes = null, airedEpisodes = 1120, status = "RELEASING"))
+        assertEquals(5000, AnimeEpisodeUtils.openEpisodeLimit(episodes = null, airedEpisodes = 0, status = "RELEASING"))
+        assertEquals(300, AnimeEpisodeUtils.episodeGridTotal(episodes = 500, airedEpisodes = 500))
+
+        assertEquals(0, AnimeEpisodeUtils.openEpisodeLimit(episodes = 12, airedEpisodes = 0, status = "RELEASING", nextEpisodeNumber = 1))
+        assertTrue(AnimeEpisodeUtils.isUnairedBlocked(targetEpisode = 1, airedEpisodes = 0, status = "RELEASING", nextEpisodeNumber = 1))
+        assertEquals("0/12", AnimeEpisodeUtils.formatEpisodeLabel(episodes = 12, airedEpisodes = 0, nextEpisodeNumber = 1))
+        assertEquals("4+", AnimeEpisodeUtils.formatEpisodeLabel(episodes = null, airedEpisodes = 0, nextEpisodeNumber = 5))
+    }
+
+    @Test
+    fun `formatWatchProgressLabel avoids double slash strings and mapGenreForAniList maps Suspense`() {
+        assertEquals("5 / 24 (13 aired)", AnimeEpisodeUtils.formatWatchProgressLabel(watched = 5, episodes = 24, airedEpisodes = 13))
+        assertEquals("24 / 24", AnimeEpisodeUtils.formatWatchProgressLabel(watched = 24, episodes = 24, airedEpisodes = 24))
+        assertEquals("5 / 1120+", AnimeEpisodeUtils.formatWatchProgressLabel(watched = 5, episodes = null, airedEpisodes = 1120))
+        assertEquals("5 / ?", AnimeEpisodeUtils.formatWatchProgressLabel(watched = 5, episodes = null, airedEpisodes = 0))
+
+        assertNull(AnimeEpisodeUtils.mapGenreForAniList("All"))
+        assertEquals("Thriller", AnimeEpisodeUtils.mapGenreForAniList("Suspense"))
+        assertEquals("Action", AnimeEpisodeUtils.mapGenreForAniList("Action"))
+    }
 }

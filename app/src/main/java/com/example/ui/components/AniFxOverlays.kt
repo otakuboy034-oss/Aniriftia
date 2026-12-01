@@ -604,7 +604,7 @@ fun UsernamePickerDialog(
                         enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AccentViolet,
-                            contentColor = Color(0xFF0E091E)
+                            contentColor = Color.White
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -615,7 +615,7 @@ fun UsernamePickerDialog(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = Color(0xFF0E091E)
+                                color = Color.White
                             )
                         } else {
                             Text("Save", fontWeight = FontWeight.Bold)

@@ -21,6 +21,7 @@ import com.example.data.network.AniListCoverImage
 import com.example.data.network.AniListMedia
 import com.example.data.network.AniListTitle
 import com.example.data.network.AnimeCharacterItem
+import com.example.data.network.JikanGenres
 import com.example.data.network.RelatedAnimeItem
 import com.example.data.network.StreamingLink
 import com.example.data.repository.AniTrackRepository
@@ -69,6 +70,11 @@ data class UsernameDialogState(
 data class RecommendedGenreRow(
     val genre: String,
     val items: List<AniListMedia>
+)
+
+data class CatalogLoadingState(
+    val progress: Float = 0f,
+    val statusText: String = "Loading anime catalog..."
 )
 
 data class BrowseUiState(
@@ -195,6 +201,9 @@ class AniTrackViewModel(
 
     private val _recommendedGenreState = MutableStateFlow<RecommendedGenreRow?>(null)
     val recommendedGenreState: StateFlow<RecommendedGenreRow?> = _recommendedGenreState.asStateFlow()
+
+    private val _catalogLoadingState = MutableStateFlow(CatalogLoadingState())
+    val catalogLoadingState: StateFlow<CatalogLoadingState> = _catalogLoadingState.asStateFlow()
 
     private val _browseUiState = MutableStateFlow(BrowseUiState())
     val browseUiState: StateFlow<BrowseUiState> = _browseUiState.asStateFlow()
@@ -462,6 +471,7 @@ class AniTrackViewModel(
                 } else {
                     item.copy(
                         airedEpisodes = if (item.airedEpisodes > 0) item.airedEpisodes else prev.airedEpisodes,
+                        nextEpisodeNumber = item.nextEpisodeNumber ?: prev.nextEpisodeNumber,
                         status = item.status ?: prev.status,
                         episodes = item.episodes ?: prev.episodes,
                         relations = item.relations.ifEmpty { prev.relations },
@@ -519,34 +529,42 @@ class AniTrackViewModel(
 
     fun loadInitialCatalog(force: Boolean = false) {
         viewModelScope.launch {
+            _catalogLoadingState.value = CatalogLoadingState(
+                progress = 0.08f,
+                statusText = "Loading anime catalog..."
+            )
             _airingState.value = UiState.Loading
             _popularState.value = UiState.Loading
             _topRatedState.value = UiState.Loading
             _upcomingState.value = UiState.Loading
 
-            repository.fetchHomeRows(prefs = rankPrefs, force = force)
-                .onSuccess { rows ->
-                    if (rows.isEmpty) {
-                        val err = UiState.Error("Failed to load anime catalog")
-                        _airingState.value = err
-                        _popularState.value = err
-                        _topRatedState.value = err
-                        _upcomingState.value = err
-                    } else {
-                        indexMediaMetadata(rows.airing + rows.popular + rows.top + rows.upcoming)
-                        _airingState.value = UiState.Success(rows.airing)
-                        _popularState.value = UiState.Success(rows.popular)
-                        _topRatedState.value = UiState.Success(rows.top)
-                        _upcomingState.value = UiState.Success(rows.upcoming)
-                    }
+            repository.fetchHomeRows(
+                prefs = rankPrefs,
+                force = force,
+                onProgress = { pct, text ->
+                    _catalogLoadingState.value = CatalogLoadingState(pct, text)
                 }
-                .onFailure { err ->
-                    val errState = UiState.Error(err.localizedMessage ?: "Failed to load catalog")
-                    _airingState.value = errState
-                    _popularState.value = errState
-                    _topRatedState.value = errState
-                    _upcomingState.value = errState
+            ).onSuccess { rows ->
+                if (rows.isEmpty) {
+                    val err = UiState.Error("Failed to load anime catalog")
+                    _airingState.value = err
+                    _popularState.value = err
+                    _topRatedState.value = err
+                    _upcomingState.value = err
+                } else {
+                    indexMediaMetadata(rows.airing + rows.popular + rows.top + rows.upcoming)
+                    _airingState.value = UiState.Success(rows.airing)
+                    _popularState.value = UiState.Success(rows.popular)
+                    _topRatedState.value = UiState.Success(rows.top)
+                    _upcomingState.value = UiState.Success(rows.upcoming)
                 }
+            }.onFailure { err ->
+                val errState = UiState.Error(err.localizedMessage ?: "Failed to load catalog")
+                _airingState.value = errState
+                _popularState.value = errState
+                _topRatedState.value = errState
+                _upcomingState.value = errState
+            }
         }
     }
 
@@ -568,13 +586,18 @@ class AniTrackViewModel(
         loadBrowse(reset = true)
     }
 
+    fun refreshBrowseCatalog() {
+        loadInitialCatalog(force = true)
+        loadBrowse(reset = true, notifyOnRefresh = true)
+    }
+
     fun loadMoreBrowse() {
         val state = _browseUiState.value
         if (state.isInitialLoading || state.isLoadingMore || !state.hasMore) return
         loadBrowse(reset = false)
     }
 
-    private fun loadBrowse(reset: Boolean) {
+    private fun loadBrowse(reset: Boolean, notifyOnRefresh: Boolean = false) {
         val reqSeq = ++browseSeq
         val snapshot = _browseUiState.value
         val targetPage = if (reset) 1 else snapshot.nextPage
@@ -621,16 +644,40 @@ class AniTrackViewModel(
                         errorMessage = null
                     )
                 }
+                if (notifyOnRefresh) {
+                    _toastMessage.value = "Loaded ${combined.size} anime ✅"
+                }
             }.onFailure {
                 if (reset) {
-                    _browseUiState.update {
-                        it.copy(
-                            items = emptyList(),
-                            hasMore = false,
-                            isInitialLoading = false,
-                            isLoadingMore = false,
-                            errorMessage = "Check your connection and try again"
-                        )
+                    val cachedFallback = filterCachedCatalogForBrowse(
+                        query = snapshot.query,
+                        genreId = snapshot.selectedGenreId
+                    )
+                    if (cachedFallback.isNotEmpty()) {
+                        seenBrowseIds.addAll(cachedFallback.map { it.id })
+                        _browseUiState.update {
+                            it.copy(
+                                items = cachedFallback,
+                                hasMore = false,
+                                isInitialLoading = false,
+                                isLoadingMore = false,
+                                errorMessage = null
+                            )
+                        }
+                        _toastMessage.value = "Showing ${cachedFallback.size} cached anime (offline)"
+                    } else {
+                        _browseUiState.update {
+                            it.copy(
+                                items = emptyList(),
+                                hasMore = false,
+                                isInitialLoading = false,
+                                isLoadingMore = false,
+                                errorMessage = "Check your connection and try again"
+                            )
+                        }
+                        if (notifyOnRefresh) {
+                            _toastMessage.value = "Refresh failed ⚠️"
+                        }
                     }
                 } else {
                     _browseUiState.update { it.copy(isLoadingMore = false) }
@@ -638,6 +685,27 @@ class AniTrackViewModel(
                 }
             }
         }
+    }
+
+    private fun filterCachedCatalogForBrowse(query: String, genreId: Int): List<AniListMedia> {
+        val clean = query.trim().ifBlank { null }
+        val genreOption = genreId.takeIf { it > 0 }?.let { id ->
+            JikanGenres.ALL.firstOrNull { it.id == id }?.name?.takeIf { it != "All" }
+        }
+        val mappedGenre = AnimeEpisodeUtils.mapGenreForAniList(genreOption)
+        return _catalogMetadataById.value.values
+            .filter { media ->
+                val matchesQuery = clean == null ||
+                    media.displayTitle.contains(clean, ignoreCase = true) ||
+                    media.title?.romaji?.contains(clean, ignoreCase = true) == true
+                val matchesGenre = genreOption == null || media.genres.any { g ->
+                    g.equals(genreOption, ignoreCase = true) ||
+                        (mappedGenre != null && g.equals(mappedGenre, ignoreCase = true))
+                }
+                matchesQuery && matchesGenre
+            }
+            .sortedByDescending { it.popularity ?: it.averageScore ?: 0 }
+            .take(48)
     }
 
     fun selectWatchlistFilter(status: WatchStatus?) {
@@ -785,6 +853,7 @@ class AniTrackViewModel(
                 bannerImage = media.bannerImage ?: cached.bannerImage,
                 episodes = media.episodes ?: cached.episodes,
                 airedEpisodes = if (media.airedEpisodes > 0) media.airedEpisodes else cached.airedEpisodes,
+                nextEpisodeNumber = media.nextEpisodeNumber ?: cached.nextEpisodeNumber,
                 status = media.status ?: cached.status,
                 seasonYear = media.seasonYear ?: cached.seasonYear,
                 format = media.format ?: cached.format,
@@ -822,6 +891,7 @@ class AniTrackViewModel(
                         bannerImage = fresh.bannerImage ?: current.bannerImage,
                         episodes = fresh.episodes ?: current.episodes,
                         airedEpisodes = if (fresh.airedEpisodes > 0) fresh.airedEpisodes else current.airedEpisodes,
+                        nextEpisodeNumber = fresh.nextEpisodeNumber ?: current.nextEpisodeNumber,
                         status = fresh.status ?: current.status,
                         genres = fresh.genres.ifEmpty { current.genres },
                         description = fresh.description ?: current.description,
@@ -974,7 +1044,8 @@ class AniTrackViewModel(
         if (episodesWatched > 0 && AnimeEpisodeUtils.isUnairedBlocked(
                 targetEpisode = episodesWatched,
                 airedEpisodes = meta?.airedEpisodes ?: 0,
-                status = meta?.status
+                status = meta?.status,
+                nextEpisodeNumber = meta?.nextEpisodeNumber
             )
         ) {
             _toastMessage.value = "That episode has not aired yet ⚠️"
@@ -1041,7 +1112,8 @@ class AniTrackViewModel(
         if (AnimeEpisodeUtils.isUnairedBlocked(
                 targetEpisode = nextEp,
                 airedEpisodes = meta?.airedEpisodes ?: 0,
-                status = meta?.status
+                status = meta?.status,
+                nextEpisodeNumber = meta?.nextEpisodeNumber
             )
         ) {
             _toastMessage.value = "That episode has not aired yet ⚠️"
@@ -1063,6 +1135,46 @@ class AniTrackViewModel(
             totalEpisodes = total,
             score = entry.score.toInt(),
             genres = entry.genres
+        )
+    }
+
+    fun markAnimeAsCompleted(media: AniListMedia) {
+        if (media.id <= 0) return
+        val isUnaired = media.status == "NOT_YET_RELEASED" ||
+            (media.status == "RELEASING" && media.nextEpisodeNumber == 1 && media.airedEpisodes <= 0)
+        if (isUnaired) {
+            _toastMessage.value = "This anime has not aired yet ⚠️"
+            return
+        }
+        val totalEps = media.episodes ?: 0
+        val limit = AnimeEpisodeUtils.openEpisodeLimit(
+            episodes = media.episodes,
+            airedEpisodes = media.airedEpisodes,
+            status = media.status,
+            nextEpisodeNumber = media.nextEpisodeNumber
+        )
+        val watched = when {
+            totalEps > 0 && limit >= totalEps -> totalEps
+            limit in 1..4999 -> limit
+            totalEps > 0 -> totalEps
+            media.airedEpisodes > 0 -> media.airedEpisodes
+            else -> 0
+        }
+        val existingScore = _myWatchlistPageState.value.items
+            .firstOrNull { it.animeId.toInt() == media.id }?.score?.toInt()
+            ?: (continueWatchingState.value as? UiState.Success)?.data
+                ?.firstOrNull { it.animeId.toInt() == media.id }?.score?.toInt()
+            ?: 0
+
+        saveWatchlistEntry(
+            animeId = media.id,
+            title = media.displayTitle,
+            coverUrl = media.coverImage?.extraLarge ?: media.coverImage?.large,
+            status = WatchStatus.COMPLETED,
+            episodesWatched = watched,
+            totalEpisodes = totalEps,
+            score = existingScore,
+            genres = media.genres
         )
     }
 

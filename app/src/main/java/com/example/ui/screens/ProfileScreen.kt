@@ -192,7 +192,7 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.PhotoCamera,
                                         contentDescription = "Change profile photo",
-                                        tint = Color(0xFF0E091E),
+                                        tint = Color.White,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -356,7 +356,7 @@ fun ProfileScreen(
                             )
                             Button(
                                 onClick = { onUpdateBio(bioDraft) },
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color(0xFF0E091E)),
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentViolet, contentColor = Color.White),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
